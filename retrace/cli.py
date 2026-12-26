@@ -1,0 +1,399 @@
+"""Command line interface for Retrace."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from collections.abc import Sequence
+from pathlib import Path
+from typing import Any
+
+from .core import (
+    RETRACE_VERSION,
+    RetraceError,
+    diff_runs,
+    export_run,
+    init_project,
+    list_runs,
+    load_run,
+    rerun_from,
+    run_directory,
+    run_manifest,
+)
+from .report import render_report
+from .ui_server import serve_ui
+
+
+def _fmt_status(status: str) -> str:
+    return {"passed": "passed", "failed": "failed", "running": "running"}.get(
+        status, status
+    )
+
+
+def _project_dir(raw: str) -> Path:
+    root = Path(raw).expanduser().resolve()
+    if not root.is_dir():
+        raise RetraceError(f"project directory not found: {root}")
+    return root
+
+
+def print_run_summary(run: dict[str, Any]) -> None:
+    steps = run.get("steps", [])
+    total = len(steps)
+    print(f"Run {run.get('run_id', '-')}: {_fmt_status(str(run.get('status', '-')))}")
+    print(f"Project: {run.get('project', '-')}")
+    for index, step in enumerate(steps, start=1):
+        detail_parts = [f"{step.get('duration_ms', 0)}ms"]
+        if step.get("exit_code") is not None:
+            detail_parts.append(f"exit {step['exit_code']}")
+        if step.get("error"):
+            detail_parts.append(str(step["error"]))
+        detail = ", ".join(detail_parts)
+        print(
+            f"  [{index}/{total}] {step.get('id', '?')}: {step.get('status', '?')} ({detail})"
+        )
+        for pattern in step.get("missing_outputs", []):
+            print(f"      warning: declared output matched nothing: {pattern}")
+    if run.get("failed_step"):
+        print(f"Failed step: {run['failed_step']}")
+
+
+def print_run_detail(run: dict[str, Any], project_root: Path) -> None:
+    run_dir = run_directory(project_root, run)
+    print(f"Run: {run.get('run_id', '-')}")
+    print(f"Project: {run.get('project', '-')}")
+    print(f"Status: {run.get('status', '-')}")
+    print(f"Started: {run.get('started_at')}")
+    print(f"Ended: {run.get('ended_at')}")
+    print(f"Retrace: {run.get('retrace_version')}")
+    print(f"Run directory: {run_dir}")
+    if run.get("failed_step"):
+        print(f"Failed step: {run['failed_step']}")
+    print()
+
+    for number, step in enumerate(run.get("steps", []), start=1):
+        print(f"[{number}] {step.get('id', '?')} — {step.get('status', '?')}")
+        print(f"    command: {step.get('command', '-')}")
+        print(f"    cwd: {step.get('cwd', '-')}")
+        print(f"    duration: {step.get('duration_ms', 0)} ms")
+        print(f"    exit code: {step.get('exit_code')}")
+        if step.get("error"):
+            print(f"    error: {step['error']}")
+        print(f"    stdout: {step.get('stdout_path', '-')}")
+        print(f"    stderr: {step.get('stderr_path', '-')}")
+
+        if step.get("inputs"):
+            print("    inputs:")
+            for item in step["inputs"]:
+                print(
+                    f"      - {item.get('path', '-')} ({item.get('size', '?')} B, "
+                    f"sha256 {item.get('sha256', '-')})"
+                )
+        if step.get("outputs"):
+            print("    outputs:")
+            for item in step["outputs"]:
+                print(
+                    f"      - {item.get('path', '-')} ({item.get('size', '?')} B, "
+                    f"sha256 {item.get('sha256', '-')})"
+                )
+        for pattern in step.get("missing_outputs", []):
+            print(f"    warning: declared output matched nothing: {pattern}")
+        print()
+
+
+def _short(value: Any, limit: int = 120) -> str:
+    if value is None:
+        return "—"
+    if isinstance(value, (dict, list)):
+        text = json.dumps(value, ensure_ascii=False, sort_keys=True)
+    else:
+        text = str(value)
+    return text if len(text) <= limit else text[: limit - 1] + "…"
+
+
+def _artifact_text(record: dict[str, Any] | None) -> str:
+    if not isinstance(record, dict):
+        return "—"
+    size = record.get("size", "?")
+    digest = str(record.get("sha256") or "-")
+    return f"{size} B, sha256 {digest[:16]}{'…' if len(digest) > 16 else ''}"
+
+
+def _log_text(record: dict[str, Any] | None) -> str:
+    if not isinstance(record, dict):
+        return "—"
+    if not record.get("exists"):
+        error = record.get("error")
+        return f"missing ({error})" if error else "missing"
+    return f"{_artifact_text(record)}"
+
+
+def print_diff(diff: dict[str, Any]) -> None:
+    left = diff["left"]
+    right = diff["right"]
+    print(f"Diff {left['run_id']} -> {right['run_id']}")
+    print(f"Identical: {'yes' if diff['identical'] else 'no'}")
+    for change in diff["run_changes"]:
+        print(
+            f"  run.{change['field']}: {_short(change['left'])} -> {_short(change['right'])}"
+        )
+    for change in diff["environment_changes"]:
+        print(
+            f"  environment.{change['field']}: {_short(change['left'])} -> {_short(change['right'])}"
+        )
+    steps = diff["steps"]
+    for step_id in steps["added"]:
+        print(f"  + step {step_id}")
+    for step_id in steps["removed"]:
+        print(f"  - step {step_id}")
+    for step in steps["changed"]:
+        print(f"  ~ step {step['id']}")
+        for change in step["changes"]:
+            field = change["field"]
+            if field in ("input", "output"):
+                path = change["path"]
+                kind = change["kind"]
+                if kind == "added":
+                    print(f"      + {field} {path}: {_artifact_text(change['right'])}")
+                elif kind == "removed":
+                    print(f"      - {field} {path}: {_artifact_text(change['left'])}")
+                else:
+                    print(
+                        f"      ~ {field} {path}: {_artifact_text(change['left'])} -> {_artifact_text(change['right'])}"
+                    )
+            elif field in ("stdout", "stderr"):
+                print(
+                    f"      ~ {field}: {_log_text(change['left'])} -> {_log_text(change['right'])}"
+                )
+            else:
+                print(
+                    f"      ~ {field}: {_short(change['left'])} -> {_short(change['right'])}"
+                )
+    for item in steps["timing"]:
+        delta = item["delta_ms"]
+        sign = "+" if delta >= 0 else ""
+        print(
+            f"  timing {item['id']}: {item['left_ms']}ms -> {item['right_ms']}ms ({sign}{delta}ms)"
+        )
+    if diff["identical"]:
+        print("No semantic differences. (Timing-only changes may appear above.)")
+
+
+def cmd_init(args: argparse.Namespace) -> int:
+    try:
+        manifest_path = init_project(args.path)
+    except RetraceError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    print(f"Created {manifest_path}")
+    print("Next: retrace run retrace.json")
+    return 0
+
+
+def cmd_run(args: argparse.Namespace) -> int:
+    manifest_path = Path(args.manifest)
+    try:
+        run = run_manifest(manifest_path)
+    except RetraceError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+
+    project_root = manifest_path.resolve().parent
+    print_run_summary(run)
+    print(f"Run directory: {run_directory(project_root, run)}")
+    return 0 if run["status"] == "passed" else 1
+
+
+def cmd_list(args: argparse.Namespace) -> int:
+    try:
+        project_root = _project_dir(args.project)
+    except RetraceError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    runs = list_runs(project_root)
+    if not runs:
+        print("No runs yet. Run `retrace run retrace.json` first.")
+        return 0
+
+    print(f"{'RUN ID':<28} {'STATUS':<8} {'STARTED':<22} {'PROJECT'}")
+    for run in runs:
+        print(
+            f"{run.get('run_id', '-'):<28} {run.get('status', '-'):<8} "
+            f"{run.get('started_at', '-')!s:<22} {run.get('project', '-')}"
+        )
+    return 0
+
+
+def cmd_show(args: argparse.Namespace) -> int:
+    try:
+        project_root = _project_dir(args.project)
+        run = load_run(project_root, args.run_id)
+    except RetraceError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+
+    if args.json:
+        print(json.dumps(run, ensure_ascii=False, indent=2))
+    else:
+        print_run_detail(run, project_root)
+    return 0
+
+
+def cmd_diff(args: argparse.Namespace) -> int:
+    try:
+        project_root = _project_dir(args.project)
+        diff = diff_runs(project_root, args.left, args.right)
+    except RetraceError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    if args.json:
+        print(json.dumps(diff, ensure_ascii=False, indent=2))
+    else:
+        print_diff(diff)
+    return 0 if diff["identical"] else 1
+
+
+def cmd_rerun(args: argparse.Namespace) -> int:
+    try:
+        project_root = _project_dir(args.project)
+        run = rerun_from(project_root, args.run_id, args.from_step)
+    except RetraceError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    print_run_summary(run)
+    print(
+        f"Rerun of: {run.get('rerun_of')} (from {run.get('rerun_from') or args.from_step})"
+    )
+    print(f"Run directory: {run_directory(project_root, run)}")
+    return 0 if run["status"] == "passed" else 1
+
+
+def cmd_report(args: argparse.Namespace) -> int:
+    try:
+        project_root = _project_dir(args.project)
+        path = render_report(project_root, args.run_id, args.output)
+    except RetraceError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    print(f"Report {args.run_id} -> {path}")
+    return 0
+
+
+def cmd_ui(args: argparse.Namespace) -> int:
+    try:
+        project_root = _project_dir(args.project)
+        return serve_ui(
+            project_root,
+            host=args.host,
+            port=args.port,
+            open_browser=not args.no_open,
+            quiet=not args.verbose,
+        )
+    except RetraceError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+
+
+def cmd_export(args: argparse.Namespace) -> int:
+    try:
+        project_root = _project_dir(args.project)
+        path = export_run(project_root, args.run_id, args.output)
+    except RetraceError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    print(f"Exported {args.run_id} -> {path}")
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="retrace",
+        description="Local-first run recorder: commands, traces, hashes, and replayable evidence.",
+    )
+    parser.add_argument(
+        "--version", action="version", version=f"retrace {RETRACE_VERSION}"
+    )
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    init_parser = sub.add_parser("init", help="create a starter retrace.json")
+    init_parser.add_argument("path", nargs="?", default=".", help="project directory")
+    init_parser.set_defaults(func=cmd_init)
+
+    run_parser = sub.add_parser("run", help="run a manifest and record a trace")
+    run_parser.add_argument(
+        "manifest", nargs="?", default="retrace.json", help="path to retrace.json"
+    )
+    run_parser.set_defaults(func=cmd_run)
+
+    list_parser = sub.add_parser("list", help="list recorded runs")
+    list_parser.add_argument("--project", default=".", help="project directory")
+    list_parser.set_defaults(func=cmd_list)
+
+    show_parser = sub.add_parser("show", help="show one recorded run")
+    show_parser.add_argument("run_id")
+    show_parser.add_argument("--project", default=".", help="project directory")
+    show_parser.add_argument(
+        "--json", action="store_true", help="print the raw run.json"
+    )
+    show_parser.set_defaults(func=cmd_show)
+
+    export_parser = sub.add_parser("export", help="zip one run directory for sharing")
+    export_parser.add_argument("run_id")
+    export_parser.add_argument("-o", "--output", help="output zip path or directory")
+    export_parser.add_argument("--project", default=".", help="project directory")
+    export_parser.set_defaults(func=cmd_export)
+
+    ui_parser = sub.add_parser("ui", help="start the local read-only trace viewer")
+    ui_parser.add_argument("--project", default=".", help="project directory")
+    ui_parser.add_argument("--host", default="127.0.0.1", help="bind address")
+    ui_parser.add_argument(
+        "--port", type=int, default=8765, help="bind port (0 = random)"
+    )
+    ui_parser.add_argument(
+        "--no-open", action="store_true", help="do not open the browser automatically"
+    )
+    ui_parser.add_argument(
+        "--verbose", action="store_true", help="print HTTP request logs"
+    )
+    ui_parser.set_defaults(func=cmd_ui)
+
+    diff_parser = sub.add_parser("diff", help="compare two recorded runs")
+    diff_parser.add_argument("left", help="left (older) run id")
+    diff_parser.add_argument("right", help="right (newer) run id")
+    diff_parser.add_argument("--project", default=".", help="project directory")
+    diff_parser.add_argument(
+        "--json", action="store_true", help="print the structured diff as JSON"
+    )
+    diff_parser.set_defaults(func=cmd_diff)
+
+    rerun_parser = sub.add_parser("rerun", help="rerun a recorded manifest from a step")
+    rerun_parser.add_argument("run_id", help="recorded run id to rerun from")
+    rerun_parser.add_argument(
+        "--from",
+        dest="from_step",
+        required=True,
+        help="step id, or 1-based step number within the recorded run",
+    )
+    rerun_parser.add_argument("--project", default=".", help="project directory")
+    rerun_parser.set_defaults(func=cmd_rerun)
+
+    report_parser = sub.add_parser(
+        "report", help="write a single-file offline HTML report"
+    )
+    report_parser.add_argument("run_id")
+    report_parser.add_argument("-o", "--output", help="output .html path or directory")
+    report_parser.add_argument("--project", default=".", help="project directory")
+    report_parser.set_defaults(func=cmd_report)
+
+    return parser
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    return int(args.func(args))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

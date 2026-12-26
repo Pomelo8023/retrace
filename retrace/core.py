@@ -1,0 +1,942 @@
+"""Retrace core: local-first run recording and trace storage.
+
+Execute a linear list of steps, persist a trace, hash declared inputs/outputs,
+and keep everything under `.retrace/runs/`.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import math
+import os
+import platform
+import re
+import secrets
+import shutil
+import signal
+import subprocess
+import time
+import zipfile
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+SCHEMA_VERSION = 1
+RETRACE_VERSION = "0.3.0"
+STATE_DIR = ".retrace"
+RUNS_DIR = "runs"
+RUN_FILE = "run.json"
+MANIFEST_FILE = "retrace.json"
+
+_STEP_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+_RUN_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+
+
+class RetraceError(Exception):
+    """A user-facing Retrace error."""
+
+
+def utc_now() -> str:
+    return (
+        datetime.now(timezone.utc)
+        .isoformat(timespec="milliseconds")
+        .replace("+00:00", "Z")
+    )
+
+
+def sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    try:
+        with path.open("rb") as handle:
+            for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+                digest.update(chunk)
+    except OSError as exc:
+        raise RetraceError(f"cannot read file: {path} ({exc})") from exc
+    return digest.hexdigest()
+
+
+def sha256_text(value: str) -> str:
+    return hashlib.sha256(value.encode("utf-8", errors="replace")).hexdigest()
+
+
+def write_json(path: Path, data: dict[str, Any]) -> None:
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(path.suffix + ".tmp")
+        tmp.write_text(
+            json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+        )
+        tmp.replace(path)
+    except OSError as exc:
+        raise RetraceError(f"cannot write {path}: {exc}") from exc
+
+
+def file_record(path: Path, project_root: Path) -> dict[str, Any]:
+    resolved = path.resolve()
+    try:
+        relative = resolved.relative_to(project_root.resolve())
+    except ValueError as exc:
+        raise RetraceError(f"file resolves outside project root: {path}") from exc
+    try:
+        stat = resolved.stat()
+    except OSError as exc:
+        raise RetraceError(f"cannot stat file: {path} ({exc})") from exc
+    return {
+        "path": relative.as_posix(),
+        "size": stat.st_size,
+        "sha256": sha256_file(resolved),
+    }
+
+
+def resolve_under(root: Path, relative: str) -> Path:
+    """Resolve a declared path and refuse anything escaping the project root."""
+    if not isinstance(relative, str) or not relative:
+        raise RetraceError("path must be a non-empty string")
+    root_resolved = root.resolve()
+    candidate = (root_resolved / relative).resolve()
+    try:
+        candidate.relative_to(root_resolved)
+    except ValueError as exc:
+        raise RetraceError(f"path escapes project root: {relative}") from exc
+    return candidate
+
+
+def validate_output_pattern(pattern: str) -> None:
+    if not isinstance(pattern, str) or not pattern:
+        raise RetraceError("output pattern must be a non-empty string")
+    path = Path(pattern)
+    if path.is_absolute() or ".." in path.parts:
+        raise RetraceError(f"output pattern must stay inside project root: {pattern}")
+
+
+def validate_manifest(data: Any) -> None:
+    if not isinstance(data, dict):
+        raise RetraceError("manifest must be a JSON object")
+
+    name = data.get("name")
+    if not isinstance(name, str) or not name.strip():
+        raise RetraceError("manifest.name must be a non-empty string")
+
+    allowlist = data.get("env_allowlist", [])
+    if not isinstance(allowlist, list) or not all(
+        isinstance(item, str) for item in allowlist
+    ):
+        raise RetraceError("manifest.env_allowlist must be a list of strings")
+
+    steps = data.get("steps")
+    if not isinstance(steps, list) or not steps:
+        raise RetraceError("manifest.steps must be a non-empty list")
+
+    seen: set[str] = set()
+    for index, step in enumerate(steps, start=1):
+        if not isinstance(step, dict):
+            raise RetraceError(f"step {index} must be an object")
+
+        step_id = step.get("id")
+        if not isinstance(step_id, str) or not _STEP_ID_RE.match(step_id):
+            raise RetraceError(
+                f"step {index} needs an id made of letters, digits, '.', '_' or '-'"
+            )
+        if step_id in seen:
+            raise RetraceError(f"duplicate step id: {step_id}")
+        seen.add(step_id)
+
+        command = step.get("run")
+        if not isinstance(command, str) or not command.strip():
+            raise RetraceError(f"step {step_id!r} needs a non-empty 'run' command")
+
+        for field in ("inputs", "outputs"):
+            values = step.get(field, [])
+            if not isinstance(values, list) or not all(
+                isinstance(item, str) for item in values
+            ):
+                raise RetraceError(
+                    f"step {step_id!r}.{field} must be a list of strings"
+                )
+
+        for pattern in step.get("outputs", []):
+            validate_output_pattern(pattern)
+
+        cwd = step.get("cwd", ".")
+        if not isinstance(cwd, str) or not cwd:
+            raise RetraceError(f"step {step_id!r}.cwd must be a non-empty string")
+
+        timeout = step.get("timeout_seconds")
+        if timeout is not None and (
+            not isinstance(timeout, (int, float))
+            or isinstance(timeout, bool)
+            or not math.isfinite(timeout)
+            or timeout <= 0
+        ):
+            raise RetraceError(
+                f"step {step_id!r}.timeout_seconds must be a positive number"
+            )
+
+
+def load_manifest(manifest_path: Path) -> tuple[Path, dict[str, Any]]:
+    manifest_path = manifest_path.resolve()
+    if not manifest_path.is_file():
+        raise RetraceError(f"manifest not found: {manifest_path}")
+    try:
+        text = manifest_path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        raise RetraceError(f"cannot read manifest: {manifest_path} ({exc})") from exc
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError as exc:
+        raise RetraceError(f"manifest is not valid JSON: {exc}") from exc
+    validate_manifest(data)
+    return manifest_path.parent, data
+
+
+def environment_summary(project_root: Path, manifest: dict[str, Any]) -> dict[str, Any]:
+    allowlist_values: dict[str, Any] = {}
+    for name in sorted(dict.fromkeys(manifest.get("env_allowlist", []))):
+        value = os.environ.get(name)
+        if value is None:
+            allowlist_values[name] = {"present": False}
+        else:
+            allowlist_values[name] = {"present": True, "sha256": sha256_text(value)}
+
+    # The command runner uses the platform shell (`/bin/sh` here, cmd.exe on Windows).
+    shell = os.environ.get("COMSPEC", "cmd.exe") if os.name == "nt" else "/bin/sh"
+
+    return {
+        "platform": platform.platform(),
+        "system": platform.system(),
+        "python_version": platform.python_version(),
+        "shell": shell,
+        "env_allowlist": allowlist_values,
+        "project_root_name": project_root.name,
+    }
+
+
+def new_run_id() -> str:
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    return f"{stamp}-{secrets.token_hex(3)}"
+
+
+def collect_inputs(
+    project_root: Path, step: dict[str, Any]
+) -> tuple[list[dict[str, Any]], list[str]]:
+    records: list[dict[str, Any]] = []
+    missing: list[str] = []
+    for relative in step.get("inputs", []):
+        path = resolve_under(project_root, relative)
+        if path.is_file():
+            records.append(file_record(path, project_root))
+        else:
+            missing.append(relative)
+    return records, missing
+
+
+def collect_outputs(
+    project_root: Path, step: dict[str, Any]
+) -> tuple[list[dict[str, Any]], list[str]]:
+    records: dict[str, dict[str, Any]] = {}
+    missing: list[str] = []
+    state_root = (project_root / STATE_DIR).resolve()
+
+    for pattern in step.get("outputs", []):
+        validate_output_pattern(pattern)
+        matches = sorted(project_root.glob(pattern))
+        files: list[Path] = []
+        for path in matches:
+            if not path.is_file():
+                continue
+            resolved = path.resolve()
+            if resolved == state_root or state_root in resolved.parents:
+                continue
+            files.append(path)
+        if not files:
+            missing.append(pattern)
+            continue
+        for path in files:
+            record = file_record(path, project_root)
+            records[record["path"]] = record
+    return list(records.values()), missing
+
+
+def _terminate_process(proc: subprocess.Popen) -> None:
+    if os.name != "nt":
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except OSError:
+            pass
+    else:
+        try:
+            proc.kill()
+        except OSError:
+            pass
+    try:
+        proc.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        pass
+
+
+def _run_command(
+    command: str,
+    cwd: Path,
+    stdout_path: Path,
+    stderr_path: Path,
+    timeout: float | None,
+) -> tuple[int | None, str | None]:
+    try:
+        with (
+            stdout_path.open("wb") as stdout_handle,
+            stderr_path.open("wb") as stderr_handle,
+        ):
+            if timeout is None:
+                completed = subprocess.run(
+                    command,
+                    shell=True,
+                    cwd=str(cwd),
+                    stdout=stdout_handle,
+                    stderr=stderr_handle,
+                    check=False,
+                )
+                return completed.returncode, None
+
+            popen_kwargs: dict[str, Any] = {
+                "shell": True,
+                "cwd": str(cwd),
+                "stdout": stdout_handle,
+                "stderr": stderr_handle,
+            }
+            if os.name != "nt":
+                popen_kwargs["start_new_session"] = True
+
+            proc = subprocess.Popen(command, **popen_kwargs)
+            try:
+                exit_code = proc.wait(timeout=timeout)
+            except subprocess.TimeoutExpired:
+                _terminate_process(proc)
+                return None, f"timed out after {timeout} seconds"
+            except BaseException:
+                _terminate_process(proc)
+                raise
+            return exit_code, None
+    except OSError as exc:
+        return None, f"failed to start command: {exc}"
+
+
+def run_manifest(
+    manifest_path: Path | str,
+    *,
+    project_root: Path | str | None = None,
+    start_at: int = 0,
+    parent_run_id: str | None = None,
+    rerun_from: str | None = None,
+) -> dict[str, Any]:
+    """Run a manifest and return the persisted run document.
+
+    State always lives under the project's `.retrace/runs/<run-id>/`.
+    A failing step stops the run. `start_at` skips earlier manifest steps
+    without executing them; `rerun_from` uses the saved manifest copy of an
+    earlier run while keeping the original project root.
+    """
+    manifest_path = Path(manifest_path).expanduser()
+    if project_root is None:
+        root, manifest = load_manifest(manifest_path)
+    else:
+        root = Path(project_root).expanduser().resolve()
+        if not root.is_dir():
+            raise RetraceError(f"project directory not found: {root}")
+        _, manifest = load_manifest(manifest_path)
+    project_root = root
+
+    if not isinstance(start_at, int) or isinstance(start_at, bool) or start_at < 0:
+        raise RetraceError("start_at must be a non-negative integer")
+    if start_at >= len(manifest["steps"]):
+        raise RetraceError(f"start step index out of range: {start_at}")
+
+    runs_root = project_root / STATE_DIR / RUNS_DIR
+    try:
+        runs_root.mkdir(parents=True, exist_ok=True)
+
+        run_id = new_run_id()
+        while (runs_root / run_id).exists():
+            run_id = new_run_id()
+        run_dir = runs_root / run_id
+        steps_dir = run_dir / "steps"
+        steps_dir.mkdir(parents=True)
+
+        shutil.copyfile(manifest_path.resolve(), run_dir / "manifest.json")
+    except OSError as exc:
+        raise RetraceError(f"cannot prepare run directory: {exc}") from exc
+
+    run: dict[str, Any] = {
+        "schema_version": SCHEMA_VERSION,
+        "run_id": run_id,
+        "retrace_version": RETRACE_VERSION,
+        "project": manifest["name"],
+        "manifest_path": manifest_path.name,
+        "started_at": utc_now(),
+        "ended_at": None,
+        "status": "running",
+        "failed_step": None,
+        "environment": environment_summary(project_root, manifest),
+        "steps": [],
+    }
+    if parent_run_id is not None:
+        run["rerun_of"] = parent_run_id
+        run["rerun_from_index"] = start_at
+    if rerun_from is not None:
+        run["rerun_from"] = rerun_from
+    run_path = run_dir / RUN_FILE
+    write_json(run_path, run)
+
+    for index, step in enumerate(manifest["steps"]):
+        if index < start_at:
+            continue
+        step_id = step["id"]
+        step_dir = steps_dir / f"{index:02d}-{step_id}"
+        stdout_path = step_dir / "stdout.log"
+        stderr_path = step_dir / "stderr.log"
+        try:
+            step_dir.mkdir(parents=True, exist_ok=True)
+            stdout_path.touch()
+            stderr_path.touch()
+        except OSError as exc:
+            raise RetraceError(f"cannot prepare step {step_id!r}: {exc}") from exc
+
+        started_at = utc_now()
+        started_clock = time.monotonic()
+        exit_code: int | None = None
+        error: str | None = None
+        status = "failed"
+        input_records: list[dict[str, Any]] = []
+        output_records: list[dict[str, Any]] = []
+        missing_outputs: list[str] = []
+
+        try:
+            input_records, missing_inputs = collect_inputs(project_root, step)
+            if missing_inputs:
+                error = "input not found: " + ", ".join(missing_inputs)
+                stderr_path.write_text(error + "\n", encoding="utf-8")
+            else:
+                cwd = resolve_under(project_root, step.get("cwd", "."))
+                if not cwd.is_dir():
+                    error = f"working directory not found: {step.get('cwd', '.')}"
+                    stderr_path.write_text(error + "\n", encoding="utf-8")
+                else:
+                    timeout = step.get("timeout_seconds")
+                    exit_code, error = _run_command(
+                        step["run"], cwd, stdout_path, stderr_path, timeout
+                    )
+                    if error is None and exit_code != 0:
+                        error = f"command exited with code {exit_code}"
+
+                output_records, missing_outputs = collect_outputs(project_root, step)
+                if error is None:
+                    status = "passed"
+        except RetraceError as exc:
+            error = f"{error}; {exc}" if error else str(exc)
+            if stderr_path.stat().st_size == 0:
+                stderr_path.write_text(error + "\n", encoding="utf-8")
+            status = "failed"
+
+        duration_ms = int((time.monotonic() - started_clock) * 1000)
+        step_record: dict[str, Any] = {
+            "id": step_id,
+            "index": index,
+            "command": step["run"],
+            "cwd": step.get("cwd", "."),
+            "started_at": started_at,
+            "ended_at": utc_now(),
+            "duration_ms": duration_ms,
+            "status": status,
+            "exit_code": exit_code,
+            "error": error,
+            "stdout_path": stdout_path.relative_to(run_dir).as_posix(),
+            "stderr_path": stderr_path.relative_to(run_dir).as_posix(),
+            "inputs": input_records,
+            "outputs": output_records,
+            "missing_outputs": missing_outputs,
+        }
+        write_json(step_dir / "meta.json", step_record)
+        run["steps"].append(step_record)
+        if status == "failed":
+            run["failed_step"] = step_id
+            run["status"] = "failed"
+        write_json(run_path, run)
+
+        if status == "failed":
+            break
+
+    run["ended_at"] = utc_now()
+    if run["status"] != "failed":
+        run["status"] = "passed"
+    write_json(run_path, run)
+    return run
+
+
+def runs_root(project_root: Path | str) -> Path:
+    return Path(project_root).resolve() / STATE_DIR / RUNS_DIR
+
+
+def validate_run(data: Any, expected_run_id: str | None = None) -> dict[str, Any]:
+    if not isinstance(data, dict):
+        raise RetraceError("run record must be a JSON object")
+
+    run_id = data.get("run_id")
+    if not isinstance(run_id, str) or not _RUN_ID_RE.match(run_id):
+        raise RetraceError("run record has an invalid run_id")
+    if expected_run_id is not None and run_id != expected_run_id:
+        raise RetraceError(
+            f"run id mismatch: requested {expected_run_id}, found {run_id}"
+        )
+
+    if not isinstance(data.get("project"), str) or not data["project"]:
+        raise RetraceError("run record has an invalid project")
+    if data.get("status") not in ("running", "passed", "failed"):
+        raise RetraceError("run record has an invalid status")
+
+    steps = data.get("steps")
+    if not isinstance(steps, list):
+        raise RetraceError("run record has an invalid steps list")
+    for index, step in enumerate(steps):
+        if not isinstance(step, dict):
+            raise RetraceError(f"run record step {index} must be an object")
+        if not isinstance(step.get("id"), str) or not step["id"]:
+            raise RetraceError(f"run record step {index} has no id")
+        if not isinstance(step.get("status"), str) or not step["status"]:
+            raise RetraceError(f"run record step {index} has no status")
+
+    return data
+
+
+def load_run(project_root: Path | str, run_id: str) -> dict[str, Any]:
+    if not isinstance(run_id, str) or not _RUN_ID_RE.match(run_id):
+        raise RetraceError(f"invalid run id: {run_id}")
+    path = runs_root(project_root) / run_id / RUN_FILE
+    if not path.is_file():
+        raise RetraceError(f"run not found: {run_id}")
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        raise RetraceError(f"cannot read run record: {path} ({exc})") from exc
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError as exc:
+        raise RetraceError(f"run file is invalid JSON: {path}") from exc
+    return validate_run(data, expected_run_id=run_id)
+
+
+def list_runs(project_root: Path | str) -> list[dict[str, Any]]:
+    root = runs_root(project_root)
+    if not root.is_dir():
+        return []
+    runs: list[dict[str, Any]] = []
+    for run_path in sorted(root.glob(f"*/{RUN_FILE}")):
+        try:
+            text = run_path.read_text(encoding="utf-8")
+            runs.append(validate_run(json.loads(text)))
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError, RetraceError):
+            continue
+    runs.sort(
+        key=lambda item: (item.get("started_at") or "", item.get("run_id") or ""),
+        reverse=True,
+    )
+    return runs
+
+
+def export_run(
+    project_root: Path | str, run_id: str, output: Path | str | None = None
+) -> Path:
+    run = load_run(project_root, run_id)
+    source = runs_root(project_root) / run["run_id"]
+    if not source.is_dir():
+        raise RetraceError(f"run directory not found: {source}")
+
+    if output is None:
+        target = Path.cwd() / f"retrace-{run['run_id']}.zip"
+    else:
+        target = Path(output).expanduser()
+        if target.is_dir():
+            target = target / f"retrace-{run['run_id']}.zip"
+
+    target = target.resolve()
+    try:
+        target.relative_to(source.resolve())
+    except ValueError:
+        pass
+    else:
+        raise RetraceError("export path must be outside the run directory")
+
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with zipfile.ZipFile(target, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+            for path in sorted(source.rglob("*")):
+                if path.is_file():
+                    arcname = (
+                        Path(run["run_id"]) / path.relative_to(source)
+                    ).as_posix()
+                    archive.write(path, arcname)
+    except OSError as exc:
+        raise RetraceError(f"cannot export run to {target}: {exc}") from exc
+    return target
+
+
+def run_summary(run: dict[str, Any]) -> dict[str, Any]:
+    """Return the compact summary shape used by the UI and report embedding."""
+    steps = run.get("steps", [])
+    return {
+        "run_id": run.get("run_id"),
+        "project": run.get("project"),
+        "status": run.get("status"),
+        "started_at": run.get("started_at"),
+        "ended_at": run.get("ended_at"),
+        "failed_step": run.get("failed_step"),
+        "step_count": len(steps),
+        "duration_ms": sum(int(step.get("duration_ms", 0) or 0) for step in steps),
+    }
+
+
+def _log_digest(run_dir: Path, step: dict[str, Any], stream: str) -> dict[str, Any]:
+    relative = step.get(f"{stream}_path")
+    if not isinstance(relative, str) or not relative:
+        return {"exists": False, "size": 0, "sha256": None}
+    root = run_dir.resolve()
+    path = (root / relative).resolve()
+    try:
+        path.relative_to(root)
+    except ValueError:
+        return {
+            "exists": False,
+            "size": 0,
+            "sha256": None,
+            "error": "path escapes run directory",
+        }
+    if not path.is_file():
+        return {"exists": False, "size": 0, "sha256": None}
+    try:
+        return {
+            "exists": True,
+            "size": path.stat().st_size,
+            "sha256": sha256_file(path),
+        }
+    except (OSError, RetraceError):
+        return {"exists": False, "size": 0, "sha256": None}
+
+
+def _artifact_map(records: Any) -> dict[str, dict[str, Any]]:
+    if not isinstance(records, list):
+        return {}
+    result: dict[str, dict[str, Any]] = {}
+    for item in records:
+        if isinstance(item, dict) and isinstance(item.get("path"), str):
+            result[item["path"]] = item
+    return result
+
+
+def _artifact_changes(field: str, left: Any, right: Any) -> list[dict[str, Any]]:
+    left_map = _artifact_map(left)
+    right_map = _artifact_map(right)
+    changes: list[dict[str, Any]] = []
+    for path in sorted(set(left_map) | set(right_map)):
+        left_item = left_map.get(path)
+        right_item = right_map.get(path)
+        if left_item is None:
+            changes.append(
+                {
+                    "field": field,
+                    "path": path,
+                    "kind": "added",
+                    "left": None,
+                    "right": right_item,
+                }
+            )
+        elif right_item is None:
+            changes.append(
+                {
+                    "field": field,
+                    "path": path,
+                    "kind": "removed",
+                    "left": left_item,
+                    "right": None,
+                }
+            )
+        elif (left_item.get("sha256"), left_item.get("size")) != (
+            right_item.get("sha256"),
+            right_item.get("size"),
+        ):
+            changes.append(
+                {
+                    "field": field,
+                    "path": path,
+                    "kind": "changed",
+                    "left": left_item,
+                    "right": right_item,
+                }
+            )
+    return changes
+
+
+def _environment_changes(
+    left: dict[str, Any], right: dict[str, Any]
+) -> list[dict[str, Any]]:
+    changes: list[dict[str, Any]] = []
+    for field in ("platform", "system", "python_version", "shell"):
+        if left.get(field) != right.get(field):
+            changes.append(
+                {"field": field, "left": left.get(field), "right": right.get(field)}
+            )
+    left_vars = left.get("env_allowlist") or {}
+    right_vars = right.get("env_allowlist") or {}
+    if not isinstance(left_vars, dict):
+        left_vars = {}
+    if not isinstance(right_vars, dict):
+        right_vars = {}
+    for name in sorted(set(left_vars) | set(right_vars)):
+        if left_vars.get(name) != right_vars.get(name):
+            changes.append(
+                {
+                    "field": f"env:{name}",
+                    "left": left_vars.get(name),
+                    "right": right_vars.get(name),
+                }
+            )
+    return changes
+
+
+def diff_runs(
+    project_root: Path | str, left_run_id: str, right_run_id: str
+) -> dict[str, Any]:
+    """Compare two persisted runs semantically.
+
+    Timing-only differences are reported separately and do not make runs
+    non-identical; commands, status, exit codes, logs, artifacts and the
+    recorded environment do.
+    """
+    root = Path(project_root).expanduser().resolve()
+    left = load_run(root, left_run_id)
+    right = load_run(root, right_run_id)
+    left_dir = run_directory(root, left)
+    right_dir = run_directory(root, right)
+
+    def summary(run: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "run_id": run.get("run_id"),
+            "project": run.get("project"),
+            "status": run.get("status"),
+            "retrace_version": run.get("retrace_version"),
+            "started_at": run.get("started_at"),
+            "step_count": len(run.get("steps", [])),
+        }
+
+    run_changes: list[dict[str, Any]] = []
+    for field in ("project", "status", "retrace_version"):
+        if left.get(field) != right.get(field):
+            run_changes.append(
+                {"field": field, "left": left.get(field), "right": right.get(field)}
+            )
+    environment_changes = _environment_changes(
+        left.get("environment") or {}, right.get("environment") or {}
+    )
+
+    left_list = [
+        step
+        for step in left.get("steps", [])
+        if isinstance(step, dict) and isinstance(step.get("id"), str)
+    ]
+    right_list = [
+        step
+        for step in right.get("steps", [])
+        if isinstance(step, dict) and isinstance(step.get("id"), str)
+    ]
+    left_steps = {step["id"]: step for step in left_list}
+    right_steps = {step["id"]: step for step in right_list}
+    left_ids = [step["id"] for step in left_list]
+    right_ids = [step["id"] for step in right_list]
+
+    added = [step_id for step_id in right_ids if step_id not in left_steps]
+    removed = [step_id for step_id in left_ids if step_id not in right_steps]
+    changed: list[dict[str, Any]] = []
+    unchanged: list[str] = []
+    timing: list[dict[str, Any]] = []
+
+    for step_id in left_ids:
+        if step_id not in right_steps:
+            continue
+        left_step = left_steps[step_id]
+        right_step = right_steps[step_id]
+        changes: list[dict[str, Any]] = []
+        for field in ("status", "command", "cwd", "exit_code", "error"):
+            if left_step.get(field) != right_step.get(field):
+                changes.append(
+                    {
+                        "field": field,
+                        "left": left_step.get(field),
+                        "right": right_step.get(field),
+                    }
+                )
+        for stream in ("stdout", "stderr"):
+            left_log = _log_digest(left_dir, left_step, stream)
+            right_log = _log_digest(right_dir, right_step, stream)
+            if left_log != right_log:
+                changes.append({"field": stream, "left": left_log, "right": right_log})
+        changes.extend(
+            _artifact_changes(
+                "input", left_step.get("inputs"), right_step.get("inputs")
+            )
+        )
+        changes.extend(
+            _artifact_changes(
+                "output", left_step.get("outputs"), right_step.get("outputs")
+            )
+        )
+        left_missing = sorted(
+            str(item) for item in (left_step.get("missing_outputs") or [])
+        )
+        right_missing = sorted(
+            str(item) for item in (right_step.get("missing_outputs") or [])
+        )
+        if left_missing != right_missing:
+            changes.append(
+                {
+                    "field": "missing_outputs",
+                    "left": left_missing,
+                    "right": right_missing,
+                }
+            )
+
+        left_ms = int(left_step.get("duration_ms", 0) or 0)
+        right_ms = int(right_step.get("duration_ms", 0) or 0)
+        if left_ms != right_ms:
+            timing.append(
+                {
+                    "id": step_id,
+                    "left_ms": left_ms,
+                    "right_ms": right_ms,
+                    "delta_ms": right_ms - left_ms,
+                }
+            )
+        if changes:
+            changed.append(
+                {
+                    "id": step_id,
+                    "left_index": left_step.get("index"),
+                    "right_index": right_step.get("index"),
+                    "changes": changes,
+                }
+            )
+        else:
+            unchanged.append(step_id)
+
+    identical = not (run_changes or environment_changes or added or removed or changed)
+    return {
+        "left": summary(left),
+        "right": summary(right),
+        "identical": identical,
+        "run_changes": run_changes,
+        "environment_changes": environment_changes,
+        "steps": {
+            "added": added,
+            "removed": removed,
+            "changed": changed,
+            "unchanged": unchanged,
+            "timing": timing,
+        },
+    }
+
+
+def rerun_from(
+    project_root: Path | str, run_id: str, from_step: str | int
+) -> dict[str, Any]:
+    """Re-execute a run's manifest from a recorded step, using its saved manifest."""
+    root = Path(project_root).expanduser().resolve()
+    run = load_run(root, run_id)
+    steps = [
+        step
+        for step in run.get("steps", [])
+        if isinstance(step, dict) and isinstance(step.get("id"), str)
+    ]
+    if not steps:
+        raise RetraceError(f"run has no recorded steps: {run_id}")
+
+    target_index: int | None = None
+    if isinstance(from_step, int) and not isinstance(from_step, bool):
+        candidate = from_step - 1
+        if 0 <= candidate < len(steps):
+            target_index = candidate
+    elif isinstance(from_step, str):
+        text = from_step.strip()
+        matching = [i for i, step in enumerate(steps) if step.get("id") == text]
+        if matching:
+            target_index = matching[0]
+        elif text.isdigit():
+            candidate = int(text) - 1
+            if 0 <= candidate < len(steps):
+                target_index = candidate
+    if target_index is None:
+        available = ", ".join(str(step.get("id")) for step in steps)
+        raise RetraceError(
+            f"step not found in run {run_id}: {from_step!r} (available: {available})"
+        )
+
+    step = steps[target_index]
+    manifest_index = step.get("index")
+    if not isinstance(manifest_index, int) or isinstance(manifest_index, bool):
+        manifest_index = target_index
+    manifest_path = run_directory(root, run) / "manifest.json"
+    if not manifest_path.is_file():
+        raise RetraceError(f"manifest copy not found for run {run_id}: {manifest_path}")
+    return run_manifest(
+        manifest_path,
+        project_root=root,
+        start_at=manifest_index,
+        parent_run_id=run_id,
+        rerun_from=str(step.get("id")),
+    )
+
+
+def init_project(directory: Path | str = ".") -> Path:
+    root = Path(directory).expanduser().resolve()
+    try:
+        root.mkdir(parents=True, exist_ok=True)
+        manifest_path = root / MANIFEST_FILE
+        if manifest_path.exists():
+            raise RetraceError(f"manifest already exists: {manifest_path}")
+
+        template = {
+            "name": root.name or "my-task",
+            "env_allowlist": ["LANG"],
+            "steps": [
+                {
+                    "id": "say-hello",
+                    "run": "echo hello from retrace > output.txt",
+                    "outputs": ["output.txt"],
+                }
+            ],
+        }
+        manifest_path.write_text(
+            json.dumps(template, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+        )
+    except OSError as exc:
+        raise RetraceError(f"cannot initialize project at {root}: {exc}") from exc
+    return manifest_path
+
+
+def run_directory(project_root: Path | str, run: dict[str, Any]) -> Path:
+    return runs_root(project_root) / run["run_id"]
+
+
+__all__ = [
+    "RETRACE_VERSION",
+    "RetraceError",
+    "diff_runs",
+    "environment_summary",
+    "export_run",
+    "init_project",
+    "list_runs",
+    "load_manifest",
+    "load_run",
+    "rerun_from",
+    "run_directory",
+    "run_manifest",
+    "run_summary",
+    "runs_root",
+    "validate_run",
+]

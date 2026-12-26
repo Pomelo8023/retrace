@@ -1,0 +1,41 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "retrace-local"
+version = "0.3.0"
+description = "Local-first run recorder: commands, traces, hashes, diff, rerun, and offline reports."
+readme = "README.md"
+requires-python = ">=3.9"
+license = { text = "MIT" }
+authors = [{ name = "Retrace contributors" }]
+keywords = ["cli", "reproducibility", "provenance", "trace", "task-runner", "local-first"]
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Environment :: Console",
+  "License :: OSI Approved :: MIT License",
+  "Operating System :: POSIX",
+  "Programming Language :: Python :: 3",
+  "Topic :: System :: Logging",
+  "Topic :: System :: Systems Administration",
+]
+dependencies = []
+
+[project.optional-dependencies]
+dev = ["ruff>=0.6"]
+
+[project.scripts]
+retrace = "retrace.cli:main"
+
+[project.urls]
+Homepage = "https://github.com/Pomelo8023/retrace"
+Repository = "https://github.com/Pomelo8023/retrace"
+Issues = "https://github.com/Pomelo8023/retrace/issues"
+Changelog = "https://github.com/Pomelo8023/retrace/blob/main/CHANGELOG.md"
+
+[tool.setuptools]
+packages = ["retrace"]
+
+[tool.setuptools.package-data]
+retrace = ["web/*.html"]
