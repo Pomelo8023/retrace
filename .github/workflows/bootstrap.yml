@@ -38,6 +38,9 @@ jobs:
           test -f /tmp/retrace-src/retrace/pyproject.toml
           test -f /tmp/retrace-src/retrace/retrace/web/index.html
           cp -a /tmp/retrace-src/retrace/. .
+          # GITHUB_TOKEN is not allowed to create or update workflow files.
+          # The two workflows are added separately with the repository owner's connection.
+          rm -f .github/workflows/ci.yml .github/workflows/release.yml
           git status --short
 
       - name: Commit snapshot
@@ -50,7 +53,7 @@ jobs:
             echo "Snapshot already imported"
             exit 0
           fi
-          git commit -m "Add Retrace v0.3.0 source, docs, tests, and workflows"
+          git commit -m "Add Retrace v0.3.0 source, docs, tests, and examples"
 
       - name: Push snapshot to release branch
         run: |
