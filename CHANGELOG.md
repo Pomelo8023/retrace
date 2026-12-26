@@ -1,0 +1,56 @@
+# Changelog
+
+## 0.3.0
+
+从原型走向可开源分发的产品版本：
+
+- 新增 `retrace diff <left> <right>`：语义比较运行状态、环境摘要、步骤增删、命令、退出码、stdout/stderr 摘要、输入输出哈希和缺失输出；耗时差异单独列在 `timing`，不影响一致性判定；支持 `--json`；退出码 0/1/2。
+- 新增 `retrace rerun <run-id> --from <step>`：用原运行保存的 manifest 从指定步骤重跑，跳过前面步骤；新运行记录 `rerun_of`、`rerun_from`、`rerun_from_index`。
+- 新增 `retrace report <run-id>`：生成单文件离线 HTML 报告，内嵌运行记录和 stdout/stderr 日志，无需服务端即可打开；报告路径和日志路径做越界检查，内嵌 JSON 做 `</script>` 转义。
+- 前端支持离线报告模式：自动关闭实时刷新/刷新按钮，隐藏 ZIP 导出入口，改用内嵌数据与日志；支持显示重跑来源徽章。
+- 新增 MIT `LICENSE`、英文 `README.md`、中文 `README.zh-CN.md`、`CONTRIBUTING.md`、`SECURITY.md`、`MANIFEST.in`、GitHub Actions CI（Ubuntu/macOS × Python 3.9-3.12）、Issue 模板和 PR 模板。
+- 新增 `.github/workflows/release.yml`：推送到 `main` 后自动读取 `pyproject.toml` 版本，构建 wheel/sdist 并创建对应 GitHub Release；版本未变化时跳过。
+- README 增加 CI、Release、Python、零依赖和 MIT 徽章、UI 矢量预览，以及从 GitHub 克隆的快速开始。
+- `pyproject.toml` 增加许可证、作者、关键词、分类器与 `dev` 可选依赖；`package-data` 继续包含前端 HTML。
+- 测试从 22 个增加到 31 个，覆盖 diff、rerun、离线报告、脚本注入转义、路径越界和 CLI 退出码。
+- 版本升级到 0.3.0。
+
+## 0.2.0
+
+本地只读 Trace Viewer：
+
+- 新增 `retrace ui` 子命令：`--project`、`--host`（默认 `127.0.0.1`）、`--port`（默认 `8765`）、`--no-open`、`--verbose`。
+- 新增 Python 标准库 HTTP 服务 `retrace/ui_server.py`，只提供 `GET` 只读接口：健康检查、运行列表、运行详情、stdout/stderr 日志、运行 zip 导出。
+- 日志接口校验路径必须位于运行目录内，单次读取上限 2 MiB，并通过响应头告知是否截断；越界路径返回 400。
+- 响应增加 CSP、`X-Content-Type-Options`、`X-Frame-Options`、`Referrer-Policy`、`Cache-Control` 等安全头。
+- 新增单文件自包含前端 `retrace/web/index.html`：深色玻璃拟态、响应式布局、运行搜索/状态筛选、摘要卡片、步骤时间线、日志/哈希/原始记录标签页、一键复制、ZIP 导出、5 秒自动刷新、hash 路由和键盘快捷键。
+- 前端不使用 CDN、外部字体或构建工具；移动端摘要卡改为两列、步骤列表改为纵向排列，避免横向隐藏步骤。
+- `pyproject.toml` 增加 `package-data`，安装包会包含 `retrace/web/index.html`。
+- 示例 `examples/hello` 的步骤会输出 stdout，方便直接体验日志视图。
+- 新增 `tests/test_ui.py`（8 个测试）：覆盖首页与安全头、健康检查、运行列表/详情、stdout/stderr、日志截断、ZIP 导出、404、篡改路径防护和非法服务参数。
+- 测试总数从 14 个增加到 22 个；Ruff 检查/格式化通过；Chromium 桌面与移动端冒烟检查 0 console error。
+
+## 0.1.1
+
+全面加固与优化：
+
+- 超时处理改为独立进程组：POSIX 上会清理整个进程组，避免后台孙进程残留。
+- 增加 `run.json` / `run_id` 校验，损坏或被改写的运行记录会给出明确错误，而不是堆栈。
+- 导出增加保护：运行目录不存在、导出路径落在运行目录内部时直接拒绝。
+- 统一捕获文件读写、初始化、导出等 `OSError`，转为可读的 `RetraceError`。
+- 环境摘要中的 shell 改为实际执行命令使用的平台 shell，而不是用户登录 shell。
+- `timeout_seconds` 拒绝 `NaN` / `Infinity`。
+- 时间戳精度提升到毫秒。
+- 失败步骤写入 `run.json` 时同步写入 `failed_step` 和 `status`，中途崩溃也能看出失败位置。
+- 测试从 8 个增加到 14 个，覆盖超时、子进程清理、运行记录篡改、危险导出路径、非法超时等场景。
+- Ruff 检查与格式化全部通过。
+
+## 0.1.0
+
+首个可运行原型：
+
+- `init` / `run` / `list` / `show` / `export`
+- 线性步骤执行，失败即停
+- 记录命令、耗时、退出码、stdout/stderr、输入输出 SHA-256、环境摘要
+- 本地 `.retrace/runs/<run-id>/` 存储
+- 只读 trace 查看与 zip 导出

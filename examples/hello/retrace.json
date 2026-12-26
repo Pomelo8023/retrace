@@ -1,0 +1,18 @@
+{
+  "name": "hello-retrace",
+  "env_allowlist": ["LANG"],
+  "steps": [
+    {
+      "id": "prepare",
+      "run": "mkdir -p build && cp input.txt build/input.txt && wc -c < input.txt > build/size.txt && printf 'prepared %s bytes\\n' \"$(cat build/size.txt)\"",
+      "inputs": ["input.txt"],
+      "outputs": ["build/input.txt", "build/size.txt"]
+    },
+    {
+      "id": "summarize",
+      "run": "printf 'size: ' > build/summary.txt && cat build/size.txt >> build/summary.txt && cat build/summary.txt",
+      "inputs": ["build/size.txt"],
+      "outputs": ["build/summary.txt"]
+    }
+  ]
+}

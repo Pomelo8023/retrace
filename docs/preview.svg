@@ -1,0 +1,197 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="620" viewBox="0 0 1200 620" role="img" aria-label="Retrace local trace viewer preview">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0b1220"/>
+      <stop offset="0.55" stop-color="#0f172a"/>
+      <stop offset="1" stop-color="#111827"/>
+    </linearGradient>
+    <radialGradient id="glowA" cx="50%" cy="50%" r="50%">
+      <stop offset="0" stop-color="#22d3ee" stop-opacity="0.22"/>
+      <stop offset="1" stop-color="#22d3ee" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glowB" cx="50%" cy="50%" r="50%">
+      <stop offset="0" stop-color="#8b5cf6" stop-opacity="0.2"/>
+      <stop offset="1" stop-color="#8b5cf6" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="glass" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.09"/>
+      <stop offset="1" stop-color="#ffffff" stop-opacity="0.03"/>
+    </linearGradient>
+    <linearGradient id="card" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.06"/>
+      <stop offset="1" stop-color="#ffffff" stop-opacity="0.02"/>
+    </linearGradient>
+    <linearGradient id="accent" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#22d3ee"/>
+      <stop offset="1" stop-color="#34d399"/>
+    </linearGradient>
+    <filter id="blur" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur stdDeviation="46"/>
+    </filter>
+    <filter id="shadow" x="-20%" y="-20%" width="140%" height="150%">
+      <feDropShadow dx="0" dy="18" stdDeviation="24" flood-color="#020617" flood-opacity="0.55"/>
+    </filter>
+    <style>
+      .sans { font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+      .mono { font-family: "SFMono-Regular", Consolas, "Liberation Mono", monospace; }
+      .muted { fill: #94a3b8; }
+      .soft { fill: #cbd5e1; }
+      .bright { fill: #f8fafc; }
+      .tiny { font-size: 11px; letter-spacing: 0.4px; }
+      .small { font-size: 12px; }
+      .body { font-size: 13px; }
+      .title { font-size: 20px; font-weight: 700; }
+      .kicker { font-size: 10px; letter-spacing: 1.4px; }
+      .pill { fill: #10b981; fill-opacity: 0.14; stroke: #34d399; stroke-opacity: 0.35; }
+    </style>
+  </defs>
+
+  <rect width="1200" height="620" rx="28" fill="url(#bg)"/>
+  <ellipse cx="980" cy="60" rx="320" ry="190" fill="url(#glowA)" filter="url(#blur)"/>
+  <ellipse cx="140" cy="560" rx="300" ry="180" fill="url(#glowB)" filter="url(#blur)"/>
+
+  <!-- Sidebar -->
+  <rect x="24" y="24" width="280" height="572" rx="22" fill="url(#glass)" stroke="#ffffff" stroke-opacity="0.1" filter="url(#shadow)"/>
+  <rect x="44" y="46" width="36" height="36" rx="11" fill="url(#accent)" fill-opacity="0.2" stroke="#22d3ee" stroke-opacity="0.45"/>
+  <path d="M56 64h4l3-8 3 16 3-8h3" fill="none" stroke="#67e8f9" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="92" y="62" class="sans bright title" font-size="19">Retrace</text>
+  <text x="92" y="79" class="sans muted kicker">LOCAL TRACE CONSOLE</text>
+  <circle cx="50" cy="105" r="4" fill="#34d399"/>
+  <text x="62" y="109" class="sans soft small">retrace-studio</text>
+
+  <rect x="44" y="130" width="240" height="34" rx="12" fill="#0f172a" fill-opacity="0.65" stroke="#ffffff" stroke-opacity="0.07"/>
+  <circle cx="61" cy="147" r="5" fill="none" stroke="#64748b" stroke-width="1.8"/>
+  <path d="M65 151l5 5" stroke="#64748b" stroke-width="1.8" stroke-linecap="round"/>
+  <text x="80" y="151" class="sans muted small">Search run ID or project</text>
+
+  <g class="sans small">
+    <rect x="44" y="180" width="46" height="26" rx="9" fill="#22d3ee" fill-opacity="0.16" stroke="#22d3ee" stroke-opacity="0.4"/>
+    <text x="67" y="197" text-anchor="middle" fill="#67e8f9">All</text>
+    <text x="108" y="197" class="muted">Passed</text>
+    <text x="160" y="197" class="muted">Failed</text>
+    <text x="208" y="197" class="muted">Running</text>
+  </g>
+
+  <!-- Run rows -->
+  <g>
+    <rect x="40" y="222" width="248" height="66" rx="14" fill="#22d3ee" fill-opacity="0.08" stroke="#22d3ee" stroke-opacity="0.32"/>
+    <circle cx="58" cy="244" r="4" fill="#34d399"/>
+    <text x="70" y="248" class="sans bright body" font-weight="600">v3-demo</text>
+    <text x="272" y="248" text-anchor="end" class="sans muted tiny">4 min ago</text>
+    <text x="70" y="266" class="mono muted tiny">20261226T041424Z-1e217d</text>
+    <text x="70" y="281" class="sans muted tiny">1 step · 11ms</text>
+  </g>
+  <g>
+    <rect x="40" y="298" width="248" height="66" rx="14" fill="#ffffff" fill-opacity="0.025" stroke="#ffffff" stroke-opacity="0.05"/>
+    <circle cx="58" cy="320" r="4" fill="#34d399"/>
+    <text x="70" y="324" class="sans soft body" font-weight="600">v3-demo</text>
+    <text x="272" y="324" text-anchor="end" class="sans muted tiny">4 min ago</text>
+    <text x="70" y="342" class="mono muted tiny">20261226T041424Z-454c35</text>
+    <text x="70" y="357" class="sans muted tiny">2 steps · 7ms</text>
+  </g>
+  <g>
+    <rect x="40" y="374" width="248" height="66" rx="14" fill="#ffffff" fill-opacity="0.025" stroke="#ffffff" stroke-opacity="0.05"/>
+    <circle cx="58" cy="396" r="4" fill="#34d399"/>
+    <text x="70" y="400" class="sans soft body" font-weight="600">v3-demo</text>
+    <text x="272" y="400" text-anchor="end" class="sans muted tiny">4 min ago</text>
+    <text x="70" y="418" class="mono muted tiny">20261226T041332Z-e91735</text>
+    <text x="70" y="433" class="sans muted tiny">2 steps · 7ms</text>
+  </g>
+
+  <line x1="44" y1="560" x2="284" y2="560" stroke="#ffffff" stroke-opacity="0.07"/>
+  <circle cx="52" cy="578" r="3.5" fill="#34d399"/>
+  <text x="64" y="582" class="sans muted tiny">Local only</text>
+  <text x="280" y="582" text-anchor="end" class="mono muted tiny">v0.3.0</text>
+
+  <!-- Main panel -->
+  <rect x="324" y="24" width="852" height="572" rx="22" fill="url(#glass)" stroke="#ffffff" stroke-opacity="0.1" filter="url(#shadow)"/>
+
+  <!-- Topbar -->
+  <text x="352" y="58" class="sans muted small">Runs</text>
+  <path d="M391 53l4 4-4 4" fill="none" stroke="#64748b" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="406" y="58" class="sans soft small">v3-demo</text>
+  <text x="462" y="58" class="mono muted tiny">20261226T041424Z-1e217d</text>
+  <rect x="1010" y="40" width="86" height="28" rx="10" fill="#10b981" fill-opacity="0.12" stroke="#34d399" stroke-opacity="0.3"/>
+  <circle cx="1025" cy="54" r="3" fill="#34d399"/>
+  <text x="1034" y="58" class="sans" fill="#6ee7b7" font-size="12">Live</text>
+  <rect x="1104" y="40" width="44" height="28" rx="10" fill="#ffffff" fill-opacity="0.04" stroke="#ffffff" stroke-opacity="0.08"/>
+  <path d="M1121 50a6 6 0 1 1-1.8 4.2M1121 50v3h-3" fill="none" stroke="#94a3b8" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+  <line x1="324" y1="84" x2="1176" y2="84" stroke="#ffffff" stroke-opacity="0.07"/>
+
+  <!-- Run header -->
+  <text x="352" y="112" class="sans muted kicker">RUN DETAIL</text>
+  <text x="352" y="148" class="sans bright" font-size="30" font-weight="700">v3-demo</text>
+  <text x="352" y="172" class="mono muted tiny">20261226T041424Z-1e217d · manifest.json</text>
+  <rect x="1012" y="112" width="66" height="30" rx="10" class="pill"/>
+  <circle cx="1028" cy="127" r="3.5" fill="#34d399"/>
+  <text x="1039" y="131" class="sans" fill="#6ee7b7" font-size="12">Passed</text>
+  <rect x="1088" y="112" width="60" height="30" rx="10" fill="#22d3ee" fill-opacity="0.12" stroke="#22d3ee" stroke-opacity="0.32"/>
+  <path d="M1102 127v-7m0 7h4m4-7v7m0-7h-4" fill="none" stroke="#67e8f9" stroke-width="1.5" stroke-linecap="round"/>
+  <text x="1116" y="131" class="sans" fill="#a5f3fc" font-size="11">ZIP</text>
+
+  <rect x="352" y="190" width="262" height="26" rx="9" fill="#8b5cf6" fill-opacity="0.12" stroke="#a78bfa" stroke-opacity="0.28"/>
+  <text x="366" y="207" class="mono" fill="#c4b5fd" font-size="10">⟳ rerun of 20261226T041424Z-454c35 · from summarize</text>
+
+  <!-- Summary cards -->
+  <g>
+    <rect x="352" y="232" width="184" height="68" rx="14" fill="url(#card)" stroke="#ffffff" stroke-opacity="0.08"/>
+    <text x="368" y="253" class="sans muted tiny">STEPS</text>
+    <text x="368" y="284" class="sans bright" font-size="22" font-weight="700">1</text>
+    <text x="394" y="284" class="sans muted tiny">1 passed · 0 failed</text>
+  </g>
+  <g>
+    <rect x="548" y="232" width="184" height="68" rx="14" fill="url(#card)" stroke="#ffffff" stroke-opacity="0.08"/>
+    <text x="564" y="253" class="sans muted tiny">DURATION</text>
+    <text x="564" y="284" class="sans bright" font-size="22" font-weight="700">11ms</text>
+    <text x="622" y="284" class="sans muted tiny">wall time</text>
+  </g>
+  <g>
+    <rect x="744" y="232" width="184" height="68" rx="14" fill="url(#card)" stroke="#ffffff" stroke-opacity="0.08"/>
+    <text x="760" y="253" class="sans muted tiny">FAILED STEP</text>
+    <text x="760" y="282" class="sans bright" font-size="18" font-weight="600">None</text>
+    <text x="816" y="282" class="sans muted tiny">all clear</text>
+  </g>
+  <g>
+    <rect x="940" y="232" width="208" height="68" rx="14" fill="url(#card)" stroke="#ffffff" stroke-opacity="0.08"/>
+    <text x="956" y="253" class="sans muted tiny">ENVIRONMENT</text>
+    <text x="956" y="282" class="mono" fill="#e2e8f0" font-size="14">3.12.11</text>
+    <text x="1022" y="282" class="sans muted tiny">Linux · dash</text>
+  </g>
+
+  <!-- Steps -->
+  <rect x="352" y="320" width="208" height="254" rx="16" fill="url(#card)" stroke="#ffffff" stroke-opacity="0.08"/>
+  <text x="368" y="346" class="sans muted kicker">STEPS</text>
+  <rect x="364" y="360" width="184" height="58" rx="12" fill="#22d3ee" fill-opacity="0.1" stroke="#22d3ee" stroke-opacity="0.35"/>
+  <circle cx="384" cy="389" r="12" fill="#34d399" fill-opacity="0.16" stroke="#34d399" stroke-opacity="0.45"/>
+  <text x="384" y="393" text-anchor="middle" class="mono" fill="#6ee7b7" font-size="10">01</text>
+  <text x="404" y="384" class="mono" fill="#e2e8f0" font-size="12">summarize</text>
+  <circle cx="482" cy="380" r="3" fill="#34d399"/>
+  <text x="490" y="384" class="sans muted tiny">passed</text>
+  <text x="404" y="402" class="sans muted tiny">4ms · exit 0 · cwd .</text>
+
+  <!-- Step detail -->
+  <rect x="576" y="320" width="572" height="254" rx="16" fill="url(#card)" stroke="#ffffff" stroke-opacity="0.08"/>
+  <text x="594" y="346" class="sans muted kicker">STEP 01</text>
+  <text x="594" y="374" class="mono bright" font-size="17" font-weight="600">summarize</text>
+  <circle cx="702" cy="369" r="3.5" fill="#34d399"/>
+  <text x="712" y="373" class="sans" fill="#6ee7b7" font-size="12">passed</text>
+  <text x="594" y="392" class="sans muted tiny">4ms · exit 0 · cwd .</text>
+  <rect x="1072" y="348" width="58" height="24" rx="8" fill="#ffffff" fill-opacity="0.04" stroke="#ffffff" stroke-opacity="0.08"/>
+  <text x="1101" y="364" text-anchor="middle" class="sans muted tiny">Copy</text>
+
+  <line x1="594" y1="406" x2="1130" y2="406" stroke="#ffffff" stroke-opacity="0.07"/>
+  <text x="594" y="430" class="sans" fill="#a5f3fc" font-size="12" font-weight="600">Output log</text>
+  <rect x="594" y="426" width="62" height="2" rx="1" fill="#22d3ee"/>
+  <text x="674" y="430" class="sans muted small">Inputs &amp; outputs</text>
+  <text x="770" y="430" class="sans muted small">Raw record</text>
+
+  <rect x="594" y="446" width="536" height="48" rx="10" fill="#020617" fill-opacity="0.55" stroke="#ffffff" stroke-opacity="0.06"/>
+  <text x="608" y="466" class="sans muted tiny">COMMAND</text>
+  <text x="608" y="484" class="mono" fill="#e2e8f0" font-size="11">cat build/a.txt &amp;&amp; printf 'summary\n' &gt; build/summary.txt</text>
+
+  <rect x="594" y="504" width="536" height="54" rx="10" fill="#020617" fill-opacity="0.55" stroke="#ffffff" stroke-opacity="0.06"/>
+  <text x="608" y="522" class="sans muted tiny">STDOUT</text>
+  <text x="608" y="542" class="mono" fill="#93c5fd" font-size="12">bravo</text>
+  <rect x="1058" y="520" width="58" height="22" rx="7" fill="#ffffff" fill-opacity="0.04" stroke="#ffffff" stroke-opacity="0.08"/>
+  <text x="1087" y="535" text-anchor="middle" class="sans muted tiny">Copy</text>
+</svg>
