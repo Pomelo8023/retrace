@@ -196,7 +196,7 @@ Minimal `retrace.json`:
 
 Open the [latest GitHub Release](https://github.com/Pomelo8023/retrace/releases/latest), download **`Retrace.exe`** (available from v0.4.0), and double-click it. No Python installation is required.
 
-- Single portable executable with Python runtime and UI assets bundled;
+- Single portable executable (about 9 MB in v0.4.0) with Python runtime and UI assets bundled;
 - On first launch it prepares sample runs in `%LOCALAPPDATA%\Retrace\workspace`;
 - To remove it completely, exit the desktop app and delete `Retrace.exe` and `%LOCALAPPDATA%\Retrace`.
 
@@ -240,7 +240,7 @@ retrace --version
 | **Android / iOS** | Read-only viewing | No app needed: open the LAN link from the desktop console in a mobile browser. Phones cannot record runs themselves. |
 
 > [!TIP]
-> **Verify checksums after downloading**: download only from [GitHub Releases](https://github.com/Pomelo8023/retrace/releases); release assets list checksums. `retrace-local` is not on PyPI yet — install from Releases or source.
+> **Verify checksums after downloading**: download only from [GitHub Releases](https://github.com/Pomelo8023/retrace/releases). The v0.4.0 `Retrace.exe` SHA256 is `b6bdd7d095a72cd40a1c65b438ef9822ecde760ee1adb5015a2a5bfb097e5b46`; on Windows PowerShell verify with `Get-FileHash .\Retrace.exe -Algorithm SHA256`. `retrace-local` is not on PyPI yet — install from Releases or source.
 
 ---
 
