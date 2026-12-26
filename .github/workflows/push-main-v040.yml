@@ -1,0 +1,40 @@
+name: Push v0.4.0 snapshot to main
+
+on:
+  push:
+    branches: [release/v0.4.0]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  push-main:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: release/v0.4.0
+          fetch-depth: 0
+
+      - name: Download snapshot
+        run: |
+          curl -fsSL -o /tmp/retrace.zip "https://aka.doubaocdn.com/s/GdisufzeWI"
+          echo "e59ee106ae4c682c9bea42a2e152680c81d7588c77c1d4eb941a940fda9d565a  /tmp/retrace.zip" | sha256sum -c -
+          rm -rf /tmp/retrace-src && mkdir -p /tmp/retrace-src
+          unzip -q /tmp/retrace.zip -d /tmp/retrace-src
+
+      - name: Push snapshot commit to main
+        run: |
+          git fetch origin main
+          git checkout -B snapshot-sync origin/main
+          rsync -a --delete --exclude='.git' --exclude='.github/workflows' /tmp/retrace-src/retrace/ ./
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "no changes"
+          else
+            git commit -m "Release v0.4.0: Windows one-click desktop, Chinese UI, mobile viewer"
+            git push origin HEAD:main
+          fi
