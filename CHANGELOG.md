@@ -8,7 +8,7 @@
 - 新增 `retrace rerun <run-id> --from <step>`：用原运行保存的 manifest 从指定步骤重跑，跳过前面步骤；新运行记录 `rerun_of`、`rerun_from`、`rerun_from_index`。
 - 新增 `retrace report <run-id>`：生成单文件离线 HTML 报告，内嵌运行记录和 stdout/stderr 日志，无需服务端即可打开；报告路径和日志路径做越界检查，内嵌 JSON 做 `</script>` 转义。
 - 前端支持离线报告模式：自动关闭实时刷新/刷新按钮，隐藏 ZIP 导出入口，改用内嵌数据与日志；支持显示重跑来源徽章。
-- 新增 MIT `LICENSE`、英文 `README.md`、中文 `README.zh-CN.md`、`CONTRIBUTING.md`、`SECURITY.md`、`MANIFEST.in`、GitHub Actions CI（Ubuntu Python 3.9-3.12 全矩阵 + macOS Python 3.12 冒烟）、Issue 模板和 PR 模板。
+- 新增 MIT `LICENSE`、英文 `README.md`、中文 `README.zh-CN.md`、`CONTRIBUTING.md`、`SECURITY.md`、`MANIFEST.in`、GitHub Actions CI（Ubuntu Python 3.9-3.12 全矩阵）、可选 macOS 冒烟工作流（手动/每周）、Issue 模板和 PR 模板。
 - 新增 `.github/workflows/release.yml`：推送到 `main` 后自动读取 `pyproject.toml` 版本，构建 wheel/sdist 并创建对应 GitHub Release；版本未变化时跳过。
 - README 增加 CI、Release、Python、零依赖和 MIT 徽章、UI 矢量预览，以及从 GitHub 克隆的快速开始。
 - `pyproject.toml` 增加许可证、作者、关键词、分类器与 `dev` 可选依赖；`package-data` 继续包含前端 HTML。
