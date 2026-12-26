@@ -206,7 +206,7 @@ python3 -m retrace report "$RUN_A" --project examples/hello -o retrace-report.ht
 
 前往 [GitHub Releases 最新版](https://github.com/Pomelo8023/retrace/releases/latest)，下载 **`Retrace.exe`**（v0.4.0 起提供），双击即可，无需安装 Python。
 
-- 免安装、免配置，单文件约几十 MB（内含 Python 运行环境与界面资源）；
+- 免安装、免配置，单文件约 9 MB（v0.4.0，内含 Python 运行环境与界面资源）；
 - 首次启动会在 `%LOCALAPPDATA%\Retrace\workspace` 准备示例项目；
 - 想彻底移除：退出桌面版后删除 `Retrace.exe` 和 `%LOCALAPPDATA%\Retrace` 文件夹即可。
 
@@ -250,7 +250,7 @@ retrace --version
 | **Android / iOS** | 只读查看 | 不安装 App：同一 Wi-Fi 下用手机浏览器打开桌面版给出的链接即可查看；手机本身不能采集运行记录。 |
 
 > [!TIP]
-> **下载后建议校验 SHA256**：只从本项目 [GitHub Releases](https://github.com/Pomelo8023/retrace/releases) 获取可执行文件和安装包；发布页会列出资产校验值。`retrace-local` 目前还没有发布到 PyPI，请先从 Releases 或源码安装。
+> **下载后建议校验 SHA256**：只从本项目 [GitHub Releases](https://github.com/Pomelo8023/retrace/releases) 获取可执行文件和安装包。v0.4.0 的 `Retrace.exe` SHA256 为 `b6bdd7d095a72cd40a1c65b438ef9822ecde760ee1adb5015a2a5bfb097e5b46`，Windows PowerShell 可用 `Get-FileHash .\Retrace.exe -Algorithm SHA256` 核对。`retrace-local` 目前还没有发布到 PyPI，请先从 Releases 或源码安装。
 
 ---
 
