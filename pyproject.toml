@@ -6,7 +6,7 @@ build-backend = "setuptools.build_meta"
 name = "retrace-local"
 version = "0.3.0"
 description = "Local-first run recorder: commands, traces, hashes, diff, rerun, and offline reports."
-readme = "README.md"
+readme = "README.en.md"
 requires-python = ">=3.9"
 license = { text = "MIT" }
 authors = [{ name = "Retrace contributors" }]
