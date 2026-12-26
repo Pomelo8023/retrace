@@ -1,0 +1,144 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="380" viewBox="0 0 1280 380" role="img" aria-label="Retrace — 本地优先的 shell 脚本与 cron 任务运行记录器">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#07111d"/>
+      <stop offset="0.55" stop-color="#081521"/>
+      <stop offset="1" stop-color="#04101a"/>
+    </linearGradient>
+    <radialGradient id="glowCyan" cx="50%" cy="50%" r="50%">
+      <stop offset="0" stop-color="#22d3ee" stop-opacity="0.34"/>
+      <stop offset="1" stop-color="#22d3ee" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glowViolet" cx="50%" cy="50%" r="50%">
+      <stop offset="0" stop-color="#7c3aed" stop-opacity="0.3"/>
+      <stop offset="1" stop-color="#7c3aed" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="accent" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#67e8f9"/>
+      <stop offset="0.55" stop-color="#22d3ee"/>
+      <stop offset="1" stop-color="#34d399"/>
+    </linearGradient>
+    <linearGradient id="glass" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#122437" stop-opacity="0.92"/>
+      <stop offset="1" stop-color="#09131f" stop-opacity="0.94"/>
+    </linearGradient>
+    <linearGradient id="rowActive" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#22d3ee" stop-opacity="0.16"/>
+      <stop offset="1" stop-color="#22d3ee" stop-opacity="0.03"/>
+    </linearGradient>
+    <linearGradient id="border" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.2"/>
+      <stop offset="1" stop-color="#ffffff" stop-opacity="0.05"/>
+    </linearGradient>
+    <pattern id="grid" width="44" height="44" patternUnits="userSpaceOnUse">
+      <path d="M44 0H0V44" fill="none" stroke="#ffffff" stroke-opacity="0.035" stroke-width="1"/>
+    </pattern>
+    <filter id="softShadow" x="-20%" y="-20%" width="140%" height="160%">
+      <feDropShadow dx="0" dy="16" stdDeviation="20" flood-color="#000000" flood-opacity="0.45"/>
+    </filter>
+    <style>
+      text { font-family: 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Source Han Sans SC', Arial, sans-serif; }
+      .mono { font-family: 'JetBrains Mono', 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace; }
+    </style>
+  </defs>
+
+  <!-- backdrop -->
+  <rect width="1280" height="380" fill="url(#bg)"/>
+  <rect width="1280" height="380" fill="url(#grid)"/>
+  <circle cx="1120" cy="30" r="300" fill="url(#glowCyan)"/>
+  <circle cx="180" cy="380" r="280" fill="url(#glowViolet)"/>
+  <path d="M0 0h1280v4H0z" fill="url(#accent)" opacity="0.65"/>
+
+  <!-- brand mark -->
+  <g transform="translate(64 78)">
+    <rect width="62" height="62" rx="18" fill="#0b1424" stroke="#ffffff" stroke-opacity="0.18" stroke-width="1.5"/>
+    <circle cx="31" cy="31" r="22" fill="none" stroke="#ffffff" stroke-opacity="0.1" stroke-width="1" stroke-dasharray="3 5"/>
+    <path d="M13 32h8l5-12 7 24 5-15 3 5h7" fill="none" stroke="url(#accent)" stroke-width="4.2" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+
+  <!-- wordmark & tagline -->
+  <text x="64" y="48" fill="#22d3ee" font-size="12" font-weight="700" letter-spacing="3.2">LOCAL-FIRST RUN RECORDER</text>
+  <text x="146" y="122" fill="#f8fafc" font-size="58" font-weight="700" letter-spacing="-1.5">Retrace</text>
+  <text x="64" y="178" fill="#d7e8f0" font-size="23" font-weight="600">本地优先的 shell 脚本与 cron 任务运行记录器</text>
+  <text x="64" y="212" fill="#8fa9b8" font-size="14.5">每次运行自动记下命令、耗时、退出码、日志与 SHA-256 · 可回看 · 可对比 · 可重跑</text>
+
+  <!-- feature chips -->
+  <g font-size="13" font-weight="600" fill="#c7edf4">
+    <rect x="64" y="244" width="78" height="32" rx="16" fill="#ffffff" fill-opacity="0.055" stroke="#ffffff" stroke-opacity="0.14"/>
+    <text x="103" y="265" text-anchor="middle">零依赖</text>
+    <rect x="152" y="244" width="114" height="32" rx="16" fill="#ffffff" fill-opacity="0.055" stroke="#ffffff" stroke-opacity="0.14"/>
+    <text x="209" y="265" text-anchor="middle">SHA-256 追踪</text>
+    <rect x="276" y="244" width="108" height="32" rx="16" fill="#ffffff" fill-opacity="0.055" stroke="#ffffff" stroke-opacity="0.14"/>
+    <text x="330" y="265" text-anchor="middle">diff / rerun</text>
+    <rect x="394" y="244" width="144" height="32" rx="16" fill="#ffffff" fill-opacity="0.055" stroke="#ffffff" stroke-opacity="0.14"/>
+    <text x="466" y="265" text-anchor="middle">离线 HTML 报告</text>
+  </g>
+
+  <!-- meta line -->
+  <g class="mono" font-size="11.5" fill="#648195">
+    <circle cx="69" cy="307" r="3" fill="#34d399"/>
+    <text x="80" y="311">v0.3.0 · MIT · Python 3.9+ · Linux / macOS / WSL</text>
+  </g>
+
+  <!-- product panel -->
+  <g filter="url(#softShadow)">
+    <rect x="704" y="48" width="516" height="284" rx="20" fill="url(#glass)" stroke="url(#border)" stroke-width="1.5"/>
+  </g>
+  <circle cx="730" cy="74" r="5" fill="#fb7185"/>
+  <circle cx="748" cy="74" r="5" fill="#fbbf24"/>
+  <circle cx="766" cy="74" r="5" fill="#34d399"/>
+  <text x="794" y="78" fill="#9db4c4" font-size="12" font-weight="600">Retrace Trace Viewer</text>
+  <rect x="1110" y="62" width="84" height="24" rx="12" fill="#34d399" fill-opacity="0.12" stroke="#34d399" stroke-opacity="0.35"/>
+  <circle cx="1125" cy="74" r="3.5" fill="#34d399"/>
+  <text x="1136" y="78" fill="#7ee7b8" font-size="11.5" font-weight="700">4 / 4 passed</text>
+  <line x1="728" y1="96" x2="1196" y2="96" stroke="#ffffff" stroke-opacity="0.09"/>
+
+  <text x="732" y="120" fill="#e6f2f7" font-size="19" font-weight="700">nightly-report</text>
+  <text x="894" y="119" class="mono" fill="#69869a" font-size="10.5">20261226T045351Z-f5d957</text>
+  <text x="732" y="139" fill="#7e98a9" font-size="11">RUN DETAIL · 4 steps · 26ms · rerun from collect</text>
+
+  <!-- steps -->
+  <g>
+    <rect x="728" y="154" width="468" height="32" rx="8" fill="url(#rowActive)" stroke="#22d3ee" stroke-opacity="0.35" stroke-width="1"/>
+    <circle cx="746" cy="170" r="11" fill="#22d3ee" fill-opacity="0.16" stroke="#22d3ee" stroke-opacity="0.6"/>
+    <text x="746" y="174" class="mono" fill="#7ee7f5" font-size="9.5" text-anchor="middle" font-weight="700">01</text>
+    <text x="768" y="174" fill="#e2e8f0" font-size="13" font-weight="600">collect</text>
+    <text x="1022" y="174" fill="#5f7b8f" font-size="11">mkdir -p build</text>
+    <circle cx="1144" cy="170" r="3" fill="#34d399"/>
+    <text x="1154" y="174" fill="#7ee7b8" font-size="11.5" font-weight="600">passed</text>
+    <text x="1190" y="174" class="mono" fill="#6d899c" font-size="10" text-anchor="end">4ms</text>
+  </g>
+  <line x1="746" y1="188" x2="746" y2="196" stroke="#ffffff" stroke-opacity="0.12"/>
+  <g>
+    <rect x="728" y="198" width="468" height="32" rx="8" fill="#ffffff" fill-opacity="0.03" stroke="#ffffff" stroke-opacity="0.07"/>
+    <circle cx="746" cy="214" r="11" fill="#ffffff" fill-opacity="0.06"/>
+    <text x="746" y="218" class="mono" fill="#8aa4b5" font-size="9.5" text-anchor="middle" font-weight="700">02</text>
+    <text x="768" y="218" fill="#d5e0e8" font-size="13" font-weight="600">validate</text>
+    <text x="1022" y="218" fill="#5f7b8f" font-size="11">python3 validate.py</text>
+    <circle cx="1144" cy="214" r="3" fill="#34d399"/>
+    <text x="1154" y="218" fill="#7ee7b8" font-size="11.5" font-weight="600">passed</text>
+    <text x="1190" y="218" class="mono" fill="#6d899c" font-size="10" text-anchor="end">1ms</text>
+  </g>
+  <line x1="746" y1="232" x2="746" y2="240" stroke="#ffffff" stroke-opacity="0.12"/>
+  <g>
+    <rect x="728" y="242" width="468" height="32" rx="8" fill="#ffffff" fill-opacity="0.03" stroke="#ffffff" stroke-opacity="0.07"/>
+    <circle cx="746" cy="258" r="11" fill="#ffffff" fill-opacity="0.06"/>
+    <text x="746" y="262" class="mono" fill="#8aa4b5" font-size="9.5" text-anchor="middle" font-weight="700">03</text>
+    <text x="768" y="262" fill="#d5e0e8" font-size="13" font-weight="600">summarize</text>
+    <text x="1022" y="262" fill="#5f7b8f" font-size="11">write summary.txt</text>
+    <circle cx="1144" cy="258" r="3" fill="#34d399"/>
+    <text x="1154" y="262" fill="#7ee7b8" font-size="11.5" font-weight="600">passed</text>
+    <text x="1190" y="262" class="mono" fill="#6d899c" font-size="10" text-anchor="end">5ms</text>
+  </g>
+  <line x1="746" y1="276" x2="746" y2="284" stroke="#ffffff" stroke-opacity="0.12"/>
+  <g>
+    <rect x="728" y="286" width="468" height="32" rx="8" fill="#ffffff" fill-opacity="0.03" stroke="#ffffff" stroke-opacity="0.07"/>
+    <circle cx="746" cy="302" r="11" fill="#ffffff" fill-opacity="0.06"/>
+    <text x="746" y="306" class="mono" fill="#8aa4b5" font-size="9.5" text-anchor="middle" font-weight="700">04</text>
+    <text x="768" y="306" fill="#d5e0e8" font-size="13" font-weight="600">publish</text>
+    <text x="1022" y="306" fill="#5f7b8f" font-size="11">cp report.html dist/</text>
+    <circle cx="1144" cy="302" r="3" fill="#34d399"/>
+    <text x="1154" y="306" fill="#7ee7b8" font-size="11.5" font-weight="600">passed</text>
+    <text x="1190" y="306" class="mono" fill="#6d899c" font-size="10" text-anchor="end">6ms</text>
+  </g>
+</svg>

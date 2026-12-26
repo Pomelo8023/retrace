@@ -1,12 +1,6 @@
 <div align="center">
 
-<img src="docs/images/logo.svg" width="88" alt="Retrace 图标">
-
-# Retrace
-
-**本地优先的 shell 脚本与 cron 任务运行记录器**
-
-给脚本或定时任务套一层轻量“黑匣子”：每次运行自动记下命令、耗时、退出码、stdout/stderr、声明的输入输出与 SHA-256；出问题能看清现场，能跟上一次运行对比，能从失败步骤重跑，也能导出单文件 HTML 报告发给别人。
+<img src="docs/images/banner.svg" width="100%" alt="Retrace — 本地优先的 shell 脚本与 cron 任务运行记录器">
 
 <p>
   <a href="https://github.com/Pomelo8023/retrace/releases/latest">
@@ -18,13 +12,16 @@
   <a href="https://github.com/Pomelo8023/retrace/stargazers">
     <img src="https://img.shields.io/github/stars/Pomelo8023/retrace?style=flat-square&color=f59e0b&label=Stars" alt="GitHub Stars">
   </a>
+  <img src="https://img.shields.io/badge/License-MIT-green?style=flat-square" alt="MIT License">
+</p>
+
+<p>
   <a href="https://github.com/Pomelo8023/retrace/actions/workflows/ci.yml">
     <img src="https://github.com/Pomelo8023/retrace/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI">
   </a>
   <img src="https://img.shields.io/badge/Platform-Linux%20%7C%20macOS%20%7C%20WSL-2d3748?style=flat-square" alt="Supported Platforms">
   <img src="https://img.shields.io/badge/Python-3.9%2B-3776AB?style=flat-square&logo=python&logoColor=white" alt="Python 3.9+">
   <img src="https://img.shields.io/badge/runtime%20dependencies-0-22c55e?style=flat-square" alt="Zero Runtime Dependencies">
-  <img src="https://img.shields.io/badge/License-MIT-green?style=flat-square" alt="MIT License">
 </p>
 
 <p>
@@ -41,9 +38,11 @@
   <a href="README.en.md">English</a>
 </p>
 
+给脚本或定时任务套一层轻量“黑匣子”：每次运行自动记下命令、耗时、退出码、日志与 SHA-256；能回看现场、对比运行、从失败步骤重跑，也能导出单文件离线报告。
+
 <br>
 
-<img src="docs/images/showcase-hero.png" width="960" alt="Retrace 主视觉：桌面端 Trace Viewer 与移动端响应式界面">
+<img src="docs/images/showcase-hero.png" width="100%" alt="Retrace 主视觉：桌面端 Trace Viewer 与移动端响应式界面">
 
 </div>
 

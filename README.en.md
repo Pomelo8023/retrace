@@ -1,12 +1,6 @@
 <div align="center">
 
-<img src="docs/images/logo.svg" width="88" alt="Retrace logo">
-
-# Retrace
-
-**Local-first run recorder and trace viewer for shell scripts and cron jobs**
-
-Wrap a script or scheduled job in a lightweight black box: every run records commands, durations, exit codes, stdout/stderr, declared inputs/outputs and SHA-256 hashes. See what happened, compare against a previous run, rerun from a failed step, and share a single-file HTML report.
+<img src="docs/images/banner-en.svg" width="100%" alt="Retrace — local-first run recorder and trace viewer for shell scripts and cron jobs">
 
 <p>
   <a href="https://github.com/Pomelo8023/retrace/releases/latest">
@@ -18,13 +12,16 @@ Wrap a script or scheduled job in a lightweight black box: every run records com
   <a href="https://github.com/Pomelo8023/retrace/stargazers">
     <img src="https://img.shields.io/github/stars/Pomelo8023/retrace?style=flat-square&color=f59e0b&label=Stars" alt="GitHub Stars">
   </a>
+  <img src="https://img.shields.io/badge/License-MIT-green?style=flat-square" alt="MIT License">
+</p>
+
+<p>
   <a href="https://github.com/Pomelo8023/retrace/actions/workflows/ci.yml">
     <img src="https://github.com/Pomelo8023/retrace/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI">
   </a>
   <img src="https://img.shields.io/badge/Platform-Linux%20%7C%20macOS%20%7C%20WSL-2d3748?style=flat-square" alt="Supported Platforms">
   <img src="https://img.shields.io/badge/Python-3.9%2B-3776AB?style=flat-square&logo=python&logoColor=white" alt="Python 3.9+">
   <img src="https://img.shields.io/badge/runtime%20dependencies-0-22c55e?style=flat-square" alt="Zero Runtime Dependencies">
-  <img src="https://img.shields.io/badge/License-MIT-green?style=flat-square" alt="MIT License">
 </p>
 
 <p>
@@ -41,9 +38,11 @@ Wrap a script or scheduled job in a lightweight black box: every run records com
   <a href="README.md">简体中文</a>
 </p>
 
+Wrap a script or scheduled job in a lightweight black box: every run records commands, timing, exit codes, logs and SHA-256 hashes. Inspect what happened, compare runs, rerun from a failed step, and share a single-file HTML report.
+
 <br>
 
-<img src="docs/images/showcase-hero.png" width="960" alt="Retrace hero: desktop Trace Viewer and responsive mobile UI">
+<img src="docs/images/showcase-hero.png" width="100%" alt="Retrace hero: desktop Trace Viewer and responsive mobile UI">
 
 </div>
 
