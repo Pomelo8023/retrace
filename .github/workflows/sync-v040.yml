@@ -1,0 +1,50 @@
+name: Temp sync v0.4.0
+
+on:
+  push:
+    branches: [release/v0.4.0]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: release/v0.4.0
+          fetch-depth: 0
+
+      - name: Download and verify snapshot
+        run: |
+          curl -fsSL -o /tmp/retrace.zip "https://aka.doubaocdn.com/s/GdisufzeWI"
+          echo "e59ee106ae4c682c9bea42a2e152680c81d7588c77c1d4eb941a940fda9d565a  /tmp/retrace.zip" | sha256sum -c -
+          rm -rf /tmp/retrace-src && mkdir -p /tmp/retrace-src
+          unzip -q /tmp/retrace.zip -d /tmp/retrace-src
+
+      - name: Sync repository files
+        run: |
+          rsync -a --delete --exclude='.git' --exclude='.github/workflows' /tmp/retrace-src/retrace/ ./
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "no changes"
+          else
+            git commit -m "Release v0.4.0: Windows one-click desktop, Chinese UI, mobile viewer"
+            git push origin HEAD:release/v0.4.0
+          fi
+
+      - name: Open pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          existing=$(gh pr list --head release/v0.4.0 --state open --json number --jq '.[0].number')
+          if [ -z "$existing" ]; then
+            gh pr create --base main --head release/v0.4.0 \
+              --title "Release v0.4.0: Windows 一键版、全中文界面与手机只读查看" \
+              --body $'## 这个版本解决什么\n\n- Windows 用户不再需要装 Python 或敲命令：Release 提供 `Retrace.exe`，双击即用，运行环境全部打包。\n- 桌面首页全中文：内置 3 次示例运行、两行命令新建任务、打开已有项目、手机访问开关；右上角可退出桌面版。\n- 运行记录查看器与离线报告全面中文化；手机同一 Wi-Fi 下只读查看。\n- 打包与发布：CI 增加 Windows 桌面测试、exe 构建和 `--self-test` 冒烟；Release 自动上传 `Retrace.exe` 与 wheel/sdist。\n- 文档：中文 README 重写为新手四步上手（含 SmartScreen 说明与手机连接步骤），新增中文截图和桌面图标。\n'
+          fi
