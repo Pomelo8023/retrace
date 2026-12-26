@@ -1,0 +1,44 @@
+name: Bootstrap release branch
+
+on:
+  push:
+    branches: [release/v0.3.0]
+    paths:
+      - '.github/workflows/bootstrap.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  import:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: release/v0.3.0
+          fetch-depth: 0
+
+      - name: Import verified source snapshot
+        env:
+          SNAPSHOT_URL: https://aka.doubaocdn.com/s/jrYOcwTEBh
+          SNAPSHOT_SHA256: 167baed4a75de46c6991b07cda190e7ccfb4e31b8e8370e19fa97eec73590a67
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 5 --retry-delay 3 "$SNAPSHOT_URL" -o /tmp/retrace.zip
+          echo "$SNAPSHOT_SHA256  /tmp/retrace.zip" | sha256sum -c -
+          rm -rf /tmp/retrace-src
+          mkdir -p /tmp/retrace-src
+          python3 -m zipfile -e /tmp/retrace.zip /tmp/retrace-src
+          test -f /tmp/retrace-src/retrace/pyproject.toml
+          test -f /tmp/retrace-src/retrace/retrace/web/index.html
+          cp -a /tmp/retrace-src/retrace/. .
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "Snapshot already imported"
+            exit 0
+          fi
+          git commit -m "Add Retrace v0.3.0 source, docs, tests, and workflows"
+          git push origin HEAD:release/v0.3.0
