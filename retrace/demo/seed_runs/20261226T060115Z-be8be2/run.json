@@ -1,0 +1,133 @@
+{
+  "schema_version": 1,
+  "run_id": "20261226T060115Z-be8be2",
+  "retrace_version": "0.4.0",
+  "project": "nightly-report",
+  "manifest_path": "manifest.json",
+  "started_at": "2026-12-26T06:01:15.658Z",
+  "ended_at": "2026-12-26T06:01:15.864Z",
+  "status": "passed",
+  "failed_step": null,
+  "environment": {
+    "platform": "Linux-6.6.95.bck.4-rc6-amd64-x86_64-with-glibc2.35",
+    "system": "Linux",
+    "python_version": "3.12.11",
+    "shell": "/bin/sh",
+    "env_allowlist": {
+      "LANG": {
+        "present": true,
+        "sha256": "65ce8c93514741c928d27fcdbe7b0a754dfcaebcb2292111cd60305dc983f51f"
+      }
+    },
+    "project_root_name": "demo"
+  },
+  "steps": [
+    {
+      "id": "collect",
+      "index": 0,
+      "command": "mkdir -p build && printf 'alpha\\nbeta\\ngamma\\n' > build/raw.txt",
+      "cwd": ".",
+      "started_at": "2026-12-26T06:01:15.672Z",
+      "ended_at": "2026-12-26T06:01:15.701Z",
+      "duration_ms": 29,
+      "status": "passed",
+      "exit_code": 0,
+      "error": null,
+      "stdout_path": "steps/00-collect/stdout.log",
+      "stderr_path": "steps/00-collect/stderr.log",
+      "inputs": [],
+      "outputs": [
+        {
+          "path": "build/raw.txt",
+          "size": 17,
+          "sha256": "4fdbc441ea7b546100e086ac1e4fc5ae6749b7314311c99db05be450eca12996"
+        }
+      ],
+      "missing_outputs": []
+    },
+    {
+      "id": "validate",
+      "index": 1,
+      "command": "test ! -f fail.flag && test -s build/raw.txt",
+      "cwd": ".",
+      "started_at": "2026-12-26T06:01:15.722Z",
+      "ended_at": "2026-12-26T06:01:15.738Z",
+      "duration_ms": 16,
+      "status": "passed",
+      "exit_code": 0,
+      "error": null,
+      "stdout_path": "steps/01-validate/stdout.log",
+      "stderr_path": "steps/01-validate/stderr.log",
+      "inputs": [
+        {
+          "path": "build/raw.txt",
+          "size": 17,
+          "sha256": "4fdbc441ea7b546100e086ac1e4fc5ae6749b7314311c99db05be450eca12996"
+        }
+      ],
+      "outputs": [],
+      "missing_outputs": []
+    },
+    {
+      "id": "summarize",
+      "index": 2,
+      "command": "wc -l < build/raw.txt | tr -d ' ' > build/summary.txt",
+      "cwd": ".",
+      "started_at": "2026-12-26T06:01:15.760Z",
+      "ended_at": "2026-12-26T06:01:15.793Z",
+      "duration_ms": 33,
+      "status": "passed",
+      "exit_code": 0,
+      "error": null,
+      "stdout_path": "steps/02-summarize/stdout.log",
+      "stderr_path": "steps/02-summarize/stderr.log",
+      "inputs": [
+        {
+          "path": "build/raw.txt",
+          "size": 17,
+          "sha256": "4fdbc441ea7b546100e086ac1e4fc5ae6749b7314311c99db05be450eca12996"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "build/summary.txt",
+          "size": 2,
+          "sha256": "1121cfccd5913f0a63fec40a6ffd44ea64f9dc135c66634ba001d10bcf4302a2"
+        }
+      ],
+      "missing_outputs": []
+    },
+    {
+      "id": "publish",
+      "index": 3,
+      "command": "mkdir -p dist && cp build/summary.txt dist/summary.txt",
+      "cwd": ".",
+      "started_at": "2026-12-26T06:01:15.814Z",
+      "ended_at": "2026-12-26T06:01:15.849Z",
+      "duration_ms": 34,
+      "status": "passed",
+      "exit_code": 0,
+      "error": null,
+      "stdout_path": "steps/03-publish/stdout.log",
+      "stderr_path": "steps/03-publish/stderr.log",
+      "inputs": [
+        {
+          "path": "build/summary.txt",
+          "size": 2,
+          "sha256": "1121cfccd5913f0a63fec40a6ffd44ea64f9dc135c66634ba001d10bcf4302a2"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "dist/summary.txt",
+          "size": 2,
+          "sha256": "1121cfccd5913f0a63fec40a6ffd44ea64f9dc135c66634ba001d10bcf4302a2"
+        }
+      ],
+      "missing_outputs": []
+    }
+  ],
+  "rerun_of": "20261226T060115Z-9c5148",
+  "rerun_from_index": 0,
+  "rerun_from": "collect"
+}

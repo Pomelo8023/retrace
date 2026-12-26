@@ -1,0 +1,23 @@
+{
+  "id": "validate",
+  "index": 1,
+  "command": "test ! -f fail.flag && test -s build/raw.txt",
+  "cwd": ".",
+  "started_at": "2026-12-26T06:01:15.602Z",
+  "ended_at": "2026-12-26T06:01:15.616Z",
+  "duration_ms": 14,
+  "status": "failed",
+  "exit_code": 1,
+  "error": "command exited with code 1",
+  "stdout_path": "steps/01-validate/stdout.log",
+  "stderr_path": "steps/01-validate/stderr.log",
+  "inputs": [
+    {
+      "path": "build/raw.txt",
+      "size": 17,
+      "sha256": "4fdbc441ea7b546100e086ac1e4fc5ae6749b7314311c99db05be450eca12996"
+    }
+  ],
+  "outputs": [],
+  "missing_outputs": []
+}

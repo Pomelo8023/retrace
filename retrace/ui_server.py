@@ -28,8 +28,9 @@ from .core import (
     run_directory,
     run_summary,
 )
+from .resources import resource_dir
 
-INDEX_PATH = Path(__file__).with_name("web") / "index.html"
+INDEX_PATH = resource_dir() / "web" / "index.html"
 MAX_LOG_BYTES = 2 * 1024 * 1024
 
 _RUN_ROUTE = re.compile(r"^/api/runs/([^/]+)$")

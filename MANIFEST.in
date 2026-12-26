@@ -6,4 +6,6 @@ include CHANGELOG.md
 include CONTRIBUTING.md
 include SECURITY.md
 recursive-include retrace/web *.html
-recursive-include docs *.md *.svg *.png
+recursive-include retrace/demo *
+recursive-include docs *.md *.svg *.png *.ico
+include retrace_desktop.py

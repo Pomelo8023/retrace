@@ -306,6 +306,21 @@ def cmd_export(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_desktop(args: argparse.Namespace) -> int:
+    from .desktop import main as desktop_main
+
+    desktop_argv: list[str] = []
+    if args.no_open:
+        desktop_argv.append("--no-open")
+    if args.port:
+        desktop_argv.extend(["--port", str(args.port)])
+    if args.workspace:
+        desktop_argv.extend(["--workspace", args.workspace])
+    if args.self_test:
+        desktop_argv.append("--self-test")
+    return desktop_main(desktop_argv)
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="retrace",
@@ -357,6 +372,23 @@ def build_parser() -> argparse.ArgumentParser:
         "--verbose", action="store_true", help="print HTTP request logs"
     )
     ui_parser.set_defaults(func=cmd_ui)
+
+    desktop_parser = sub.add_parser(
+        "desktop", help="open the Chinese desktop home page (demo + task runner)"
+    )
+    desktop_parser.add_argument(
+        "--workspace", default=None, help="override workspace folder"
+    )
+    desktop_parser.add_argument(
+        "--port", type=int, default=0, help="hub port (0 = random)"
+    )
+    desktop_parser.add_argument(
+        "--no-open", action="store_true", help="do not open the browser automatically"
+    )
+    desktop_parser.add_argument(
+        "--self-test", action="store_true", help="verify local services then exit"
+    )
+    desktop_parser.set_defaults(func=cmd_desktop)
 
     diff_parser = sub.add_parser("diff", help="compare two recorded runs")
     diff_parser.add_argument("left", help="left (older) run id")

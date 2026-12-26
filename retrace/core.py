@@ -16,6 +16,7 @@ import secrets
 import shutil
 import signal
 import subprocess
+import sys
 import time
 import zipfile
 from datetime import datetime, timezone
@@ -23,7 +24,7 @@ from pathlib import Path
 from typing import Any
 
 SCHEMA_VERSION = 1
-RETRACE_VERSION = "0.3.0"
+RETRACE_VERSION = "0.4.0"
 STATE_DIR = ".retrace"
 RUNS_DIR = "runs"
 RUN_FILE = "run.json"
@@ -275,6 +276,13 @@ def _terminate_process(proc: subprocess.Popen) -> None:
         pass
 
 
+def _hidden_windows_flags() -> dict[str, Any]:
+    """Avoid flashing console windows for child commands of the desktop app."""
+    if os.name == "nt" and getattr(sys, "frozen", False):
+        return {"creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)}
+    return {}
+
+
 def _run_command(
     command: str,
     cwd: Path,
@@ -292,17 +300,21 @@ def _run_command(
                     command,
                     shell=True,
                     cwd=str(cwd),
+                    stdin=subprocess.DEVNULL,
                     stdout=stdout_handle,
                     stderr=stderr_handle,
                     check=False,
+                    **_hidden_windows_flags(),
                 )
                 return completed.returncode, None
 
             popen_kwargs: dict[str, Any] = {
                 "shell": True,
                 "cwd": str(cwd),
+                "stdin": subprocess.DEVNULL,
                 "stdout": stdout_handle,
                 "stderr": stderr_handle,
+                **_hidden_windows_flags(),
             }
             if os.name != "nt":
                 popen_kwargs["start_new_session"] = True

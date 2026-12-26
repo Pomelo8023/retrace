@@ -1,0 +1,29 @@
+{
+  "id": "publish",
+  "index": 3,
+  "command": "mkdir -p dist && cp build/summary.txt dist/summary.txt",
+  "cwd": ".",
+  "started_at": "2026-12-26T06:01:15.814Z",
+  "ended_at": "2026-12-26T06:01:15.849Z",
+  "duration_ms": 34,
+  "status": "passed",
+  "exit_code": 0,
+  "error": null,
+  "stdout_path": "steps/03-publish/stdout.log",
+  "stderr_path": "steps/03-publish/stderr.log",
+  "inputs": [
+    {
+      "path": "build/summary.txt",
+      "size": 2,
+      "sha256": "1121cfccd5913f0a63fec40a6ffd44ea64f9dc135c66634ba001d10bcf4302a2"
+    }
+  ],
+  "outputs": [
+    {
+      "path": "dist/summary.txt",
+      "size": 2,
+      "sha256": "1121cfccd5913f0a63fec40a6ffd44ea64f9dc135c66634ba001d10bcf4302a2"
+    }
+  ],
+  "missing_outputs": []
+}

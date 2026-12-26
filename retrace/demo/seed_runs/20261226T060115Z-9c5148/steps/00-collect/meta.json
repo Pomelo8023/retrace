@@ -1,0 +1,23 @@
+{
+  "id": "collect",
+  "index": 0,
+  "command": "mkdir -p build && printf 'alpha\\nbeta\\ngamma\\n' > build/raw.txt",
+  "cwd": ".",
+  "started_at": "2026-12-26T06:01:15.550Z",
+  "ended_at": "2026-12-26T06:01:15.580Z",
+  "duration_ms": 29,
+  "status": "passed",
+  "exit_code": 0,
+  "error": null,
+  "stdout_path": "steps/00-collect/stdout.log",
+  "stderr_path": "steps/00-collect/stderr.log",
+  "inputs": [],
+  "outputs": [
+    {
+      "path": "build/raw.txt",
+      "size": 17,
+      "sha256": "4fdbc441ea7b546100e086ac1e4fc5ae6749b7314311c99db05be450eca12996"
+    }
+  ],
+  "missing_outputs": []
+}
