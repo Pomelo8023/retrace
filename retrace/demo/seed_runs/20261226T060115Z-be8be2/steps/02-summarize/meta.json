@@ -1,0 +1,29 @@
+{
+  "id": "summarize",
+  "index": 2,
+  "command": "wc -l < build/raw.txt | tr -d ' ' > build/summary.txt",
+  "cwd": ".",
+  "started_at": "2026-12-26T06:01:15.760Z",
+  "ended_at": "2026-12-26T06:01:15.793Z",
+  "duration_ms": 33,
+  "status": "passed",
+  "exit_code": 0,
+  "error": null,
+  "stdout_path": "steps/02-summarize/stdout.log",
+  "stderr_path": "steps/02-summarize/stderr.log",
+  "inputs": [
+    {
+      "path": "build/raw.txt",
+      "size": 17,
+      "sha256": "4fdbc441ea7b546100e086ac1e4fc5ae6749b7314311c99db05be450eca12996"
+    }
+  ],
+  "outputs": [
+    {
+      "path": "build/summary.txt",
+      "size": 2,
+      "sha256": "1121cfccd5913f0a63fec40a6ffd44ea64f9dc135c66634ba001d10bcf4302a2"
+    }
+  ],
+  "missing_outputs": []
+}

@@ -1,12 +1,6 @@
 <div align="center">
 
-<img src="docs/images/logo.svg" width="88" alt="Retrace 图标">
-
-# Retrace
-
-**本地优先的 shell 脚本与 cron 任务运行记录器**
-
-给脚本或定时任务套一层轻量“黑匣子”：每次运行自动记下命令、耗时、退出码、stdout/stderr、声明的输入输出与 SHA-256；出问题能看清现场，能跟上一次运行对比，能从失败步骤重跑，也能导出单文件 HTML 报告发给别人。
+<img src="docs/images/banner.svg" width="100%" alt="Retrace — 本地优先的 shell 脚本与 cron 任务运行记录器">
 
 <p>
   <a href="https://github.com/Pomelo8023/retrace/releases/latest">
@@ -18,71 +12,101 @@
   <a href="https://github.com/Pomelo8023/retrace/stargazers">
     <img src="https://img.shields.io/github/stars/Pomelo8023/retrace?style=flat-square&color=f59e0b&label=Stars" alt="GitHub Stars">
   </a>
-  <a href="https://github.com/Pomelo8023/retrace/actions/workflows/ci.yml">
-    <img src="https://github.com/Pomelo8023/retrace/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI">
-  </a>
-  <img src="https://img.shields.io/badge/Platform-Linux%20%7C%20macOS%20%7C%20WSL-2d3748?style=flat-square" alt="Supported Platforms">
-  <img src="https://img.shields.io/badge/Python-3.9%2B-3776AB?style=flat-square&logo=python&logoColor=white" alt="Python 3.9+">
-  <img src="https://img.shields.io/badge/runtime%20dependencies-0-22c55e?style=flat-square" alt="Zero Runtime Dependencies">
   <img src="https://img.shields.io/badge/License-MIT-green?style=flat-square" alt="MIT License">
 </p>
 
 <p>
-  <strong><a href="#下载安装">立即安装</a></strong>
+  <a href="https://github.com/Pomelo8023/retrace/actions/workflows/ci.yml">
+    <img src="https://github.com/Pomelo8023/retrace/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI">
+  </a>
+  <img src="https://img.shields.io/badge/Windows%20exe-双击即用-22d3ee?style=flat-square" alt="Windows exe">
+  <img src="https://img.shields.io/badge/Platform-Windows%20%7C%20Linux%20%7C%20macOS-2d3748?style=flat-square" alt="Supported Platforms">
+  <img src="https://img.shields.io/badge/界面-中文-34d399?style=flat-square" alt="中文界面">
+</p>
+
+<p>
+  <strong><a href="#start">新手四步上手</a></strong>
+  &nbsp;·&nbsp;
+  <a href="#mobile">手机怎么用</a>
   &nbsp;·&nbsp;
   <a href="#界面预览">界面预览</a>
   &nbsp;·&nbsp;
   <a href="#功能一览">功能一览</a>
   &nbsp;·&nbsp;
-  <a href="#快速开始">快速开始</a>
+  <a href="#命令行与高级用法">命令行</a>
+  &nbsp;·&nbsp;
+  <a href="#下载安装">下载安装</a>
   &nbsp;·&nbsp;
   <a href="#常见问题">常见问题</a>
   &nbsp;·&nbsp;
   <a href="README.en.md">English</a>
 </p>
 
+给脚本或定时任务套一层轻量“黑匣子”：每次运行自动记下命令、耗时、退出码、日志与 SHA-256；能回看现场、对比运行、从失败步骤重跑，也能导出单文件离线报告。
+
+**Windows 用户不用装 Python、不用敲命令：下载 `Retrace.exe`，双击就能用中文界面。**
+
 <br>
 
-<img src="docs/images/showcase-hero.png" width="960" alt="Retrace 主视觉：桌面端 Trace Viewer 与移动端响应式界面">
+<img src="docs/images/showcase-hero.png" width="100%" alt="Retrace 中文桌面控制台与手机只读查看器">
 
 </div>
 
 ---
 
-## 功能一览
+<a id="start"></a>
 
-桌面端与移动端共用一套响应式只读界面，布局随屏幕宽度自适应调整。
+## 🪟 新手四步上手（Windows 桌面版）
 
-| 场景 | 核心能力 |
-| :--- | :--- |
-| **记录与追溯** | `retrace run` 按顺序执行步骤，失败即停；记录命令、耗时、退出码、stdout/stderr、声明的输入输出与 SHA-256，状态保存在 `.retrace/runs/<run-id>/`。 |
-| **对比与重跑** | `retrace diff` 语义比较两次运行；`retrace rerun --from` 从指定步骤继续重跑，并记录重跑来源；`retrace export` 把整次运行打包成 zip。 |
-| **本地 Trace Viewer** | `retrace ui` 启动本地只读查看器：深色玻璃拟态、运行搜索/状态筛选、摘要卡、步骤时间线、日志/哈希/原始记录、ZIP 导出、5 秒静默刷新与键盘快捷键。 |
-| **离线 HTML 报告** | `retrace report` 生成单文件 HTML，内嵌运行记录与 stdout/stderr 日志；无需服务端或网络，双击即可打开，适合贴 Issue 或发给同事。 |
-| **本地优先与零依赖** | 运行时只用 Python 3.9+ 标准库，不引入第三方依赖；数据只写入项目里的 `.retrace/`，不会上传到任何服务。 |
-| **只读与最小暴露面** | UI 只有 `GET` 接口，默认监听 `127.0.0.1`；日志路径限制在运行目录内，单次上限 2 MiB，并带 CSP、`nosniff`、`X-Frame-Options: DENY` 等安全头。 |
+> 适用系统：Windows 10 / 11（64 位）。运行环境已经打进 exe，电脑上不需要安装 Python、Node.js 或任何依赖。
+
+1. **下载 exe**：打开 [GitHub Releases 最新版](https://github.com/Pomelo8023/retrace/releases/latest)，在 **Assets** 里点击 `Retrace.exe` 下载。
+   也可以直接打开这个固定链接：<https://github.com/Pomelo8023/retrace/releases/latest/download/Retrace.exe>
+2. **双击运行**：浏览器会自动打开中文桌面控制台（地址形如 `http://127.0.0.1:xxxxx/`）。如果 Windows 弹出“已保护你的电脑”，点 **更多信息 → 仍要运行** 即可——这是未购买代码签名证书的开源 exe 的常见提示。
+3. **先看示例**：点击 **打开示例运行记录**。里面内置了 3 次运行：一次通过、一次失败、一次重跑修复，左侧是运行列表，右侧能看步骤、日志、退出码、输入输出哈希和重跑来源。
+4. **跑自己的任务**：回到首页，在 **写两行命令，立即运行** 里每一行填一条命令（例如 `echo 你好 > hello.txt`），点 **开始运行并查看**；也可以在第 3 张卡片粘贴已有项目文件夹路径。用完后点首页右上角的 **退出桌面版**。
+
+- **数据存在哪？** 只保存在你电脑的 `%LOCALAPPDATA%\Retrace\workspace`，不会上传到任何服务器。
+- **为什么没有黑框框？** 桌面版使用 Windows 图形程序模式启动；运行记录、日志和查看器都在浏览器里用中文呈现。
+- **不用时怎么退出？** 点控制台右上角“退出桌面版”。直接关闭浏览器标签页不会结束程序，下次双击 `Retrace.exe` 会重新打开控制台。
+
+<a id="mobile"></a>
+
+### 📱 手机怎么用
+
+手机不需要安装 App，也不需要登录，用系统浏览器就能只读查看运行记录：
+
+1. 确保 **手机和电脑连接同一个 Wi-Fi**。
+2. 在电脑的桌面控制台找到第 4 张卡片 **手机上也看一眼**，点击 **开启手机访问**，链接会自动复制（形如 `http://192.168.x.x:xxxxx/`）。
+3. 把链接发到手机（微信“文件传输助手”、备忘录等），用手机浏览器打开即可。页面上可以看运行列表、每一步日志和步骤详情。
 
 > [!NOTE]
-> **适用范围**：v0.3 面向线性 shell 步骤和 cron 任务，任一步失败即停止。它不是 DAG 工作流平台，不做并行调度、容器隔离、账号体系或 SaaS；重跑是便捷重跑，不会恢复缺失输入，也不会撤销副作用。
+> 手机链接只在电脑的 Retrace 桌面版开着、且“手机访问”开启时有效，不是公网地址；同一 Wi-Fi 下拿到链接的设备都能只读查看。请只在可信网络开启，用完点“关闭手机访问”或退出桌面版。手机端只能查看，不能新建或执行任务。若手机打不开，先确认电脑防火墙允许 Retrace 在“专用网络”通信。
 
 ---
 
 ## 界面预览
 
-### 桌面端 · 失败现场、四步流水线与重跑徽章
+### 桌面控制台 · 中文首页，四张卡片完成所有操作
 
 <p align="center">
-  <img src="docs/images/showcase-desktop.png" width="960" alt="桌面端 Trace Viewer 展示失败运行、四步流水线、重跑徽章，右下角叠加终端里的 rerun 与 report 命令">
+  <img src="docs/images/desktop-hub.png" width="960" alt="Retrace 中文桌面控制台：打开示例、写命令运行任务、打开已有项目、手机访问开关">
 </p>
 
-### 移动端 · 实时查看与离线报告双屏
+### 运行记录查看器 · 步骤时间线、标准输出与中文详情
 
 <p align="center">
-  <img src="docs/images/showcase-mobile.png" width="960" alt="移动端双屏：左侧实时 Trace Viewer，右侧离线 HTML 报告">
+  <img src="docs/images/desktop-viewer.png" width="960" alt="Retrace 中文运行记录查看器：运行列表、步骤、执行命令、退出码、标准输出">
+</p>
+
+### 手机端 · 同一 Wi-Fi 下只读查看
+
+<p align="center">
+  <img src="docs/images/showcase-mobile.png" width="960" alt="手机适配预览：左侧桌面控制台，右侧中文只读运行记录查看器">
 </p>
 
 <details>
-<summary><strong>展开查看：终端一屏演示与离线 HTML 报告</strong>（run / diff / rerun / report）</summary>
+<summary><strong>展开查看：命令行演示与离线 HTML 报告</strong>（run / diff / rerun / report）</summary>
 
 <br>
 
@@ -91,16 +115,37 @@
 </p>
 
 <p align="center">
-  <img src="docs/images/showcase-report.png" width="900" alt="离线 HTML 报告：无需服务端，内嵌运行记录与日志">
+  <img src="docs/images/showcase-report.png" width="900" alt="中文离线 HTML 报告：无需服务端，内嵌运行记录与日志">
 </p>
 
 </details>
 
-<sub>*以上界面预览基于本地示例运行数据（`nightly-report`，共 3 次运行）在 Chromium 中渲染，不是原生真机实拍；实际界面以安装的版本为准。*</sub>
+<sub>*以上界面预览使用仓库内置示例运行数据（`nightly-report`，共 3 次运行）在 Chromium 中渲染，不是原生真机实拍；实际界面以安装的版本为准。*</sub>
 
 ---
 
-## 快速开始
+## 功能一览
+
+桌面控制台、运行记录查看器与手机端共用同一套中文界面，布局随屏幕宽度自适应调整。
+
+| 场景 | 核心能力 |
+| :--- | :--- |
+| **小白桌面版** | 双击 `Retrace.exe` 打开中文控制台；内置 3 次示例运行；不用命令行就能填写多步骤任务并运行；可打开已有项目文件夹；一键开启手机只读访问。 |
+| **记录与追溯** | `retrace run` 按顺序执行步骤，失败即停；记录命令、耗时、退出码、stdout/stderr、声明的输入输出与 SHA-256，状态保存在 `.retrace/runs/<run-id>/`。 |
+| **对比与重跑** | `retrace diff` 语义比较两次运行；`retrace rerun --from` 从指定步骤继续重跑，并记录重跑来源；`retrace export` 把整次运行打包成 zip。 |
+| **本地中文查看器** | 深色玻璃拟态、中文界面：运行搜索/状态筛选、摘要卡、步骤时间线、日志/哈希/原始记录、ZIP 导出、5 秒静默刷新与键盘快捷键。 |
+| **离线 HTML 报告** | `retrace report` 生成单文件中文 HTML，内嵌运行记录与 stdout/stderr 日志；无需服务端或网络，双击即可打开，适合贴 Issue 或发给同事。 |
+| **本地优先与零依赖** | 运行时只用 Python 标准库，不引入第三方依赖；数据只写入项目里的 `.retrace/`，不会上传到任何服务。 |
+| **只读与最小暴露面** | 运行记录查看器只有 `GET` 接口，默认监听 `127.0.0.1`；桌面控制 API 只监听本机并用随机令牌校验；日志路径限制在运行目录内，单次上限 2 MiB，并带 CSP、`nosniff`、`X-Frame-Options: DENY` 等安全头。 |
+
+> [!NOTE]
+> **适用范围**：v0.4 面向线性 shell 步骤和 cron 任务，任一步失败即停止。它不是 DAG 工作流平台，不做并行调度、容器隔离、账号体系或 SaaS；重跑是便捷重跑，不会恢复缺失输入，也不会撤销副作用。
+
+---
+
+## 命令行与高级用法
+
+Windows 桌面版不要求命令行；如果你是 Linux / macOS / WSL 用户，或想写进脚本，可以使用同一套能力的命令行。
 
 环境要求：**Python 3.9+** 和 POSIX shell（Linux / macOS / WSL）。运行时零第三方依赖。
 
@@ -113,7 +158,11 @@ python3 -m retrace list --project examples/hello
 python3 -m retrace ui --project examples/hello
 ```
 
-默认会在 `http://127.0.0.1:8765/` 打开本地只读 Trace Viewer。
+默认会在 `http://127.0.0.1:8765/` 打开本地只读中文查看器。也可以启动与 Windows 桌面版相同的控制台：
+
+```bash
+python3 -m retrace desktop
+```
 
 完整走一遍 `diff → rerun → report`：
 
@@ -153,30 +202,32 @@ python3 -m retrace report "$RUN_A" --project examples/hello -o retrace-report.ht
 
 ## 下载安装
 
-### 方式一：下载 Release 包（推荐）
+### 方式一：Windows 一键版（新手推荐）
+
+前往 [GitHub Releases 最新版](https://github.com/Pomelo8023/retrace/releases/latest)，下载 **`Retrace.exe`**（v0.4.0 起提供），双击即可，无需安装 Python。
+
+- 免安装、免配置，单文件约几十 MB（内含 Python 运行环境与界面资源）；
+- 首次启动会在 `%LOCALAPPDATA%\Retrace\workspace` 准备示例项目；
+- 想彻底移除：退出桌面版后删除 `Retrace.exe` 和 `%LOCALAPPDATA%\Retrace` 文件夹即可。
+
+### 方式二：Python 安装包（Linux / macOS / WSL，或需要命令行的用户）
 
 前往 [GitHub Releases 最新版](https://github.com/Pomelo8023/retrace/releases/latest)，在 **Assets** 中下载：
 
-- `retrace_local-0.3.0-py3-none-any.whl` —— 安装包（38.7 KB）
-- `retrace_local-0.3.0.tar.gz` —— 源码包（56.7 KB）
+- `retrace_local-0.4.0-py3-none-any.whl` —— 安装包
+- `retrace_local-0.4.0.tar.gz` —— 源码包
 
-然后安装并验证：
+安装并验证：
 
 ```bash
-python3 -m pip install retrace_local-0.3.0-py3-none-any.whl
+python3 -m pip install retrace_local-0.4.0-py3-none-any.whl
 retrace --version
 retrace init ./demo
 retrace run ./demo/retrace.json
 retrace ui --project ./demo
 ```
 
-也可以直接安装 latest 链接：
-
-```bash
-python3 -m pip install "https://github.com/Pomelo8023/retrace/releases/latest/download/retrace_local-0.3.0-py3-none-any.whl"
-```
-
-### 方式二：从源码运行
+### 方式三：从源码运行
 
 ```bash
 git clone https://github.com/Pomelo8023/retrace.git
@@ -193,17 +244,44 @@ retrace --version
 
 | 平台 | 支持情况 | 说明 |
 | :--- | :--- | :--- |
+| **Windows 10/11** | 官方 CI 构建并冒烟测试 | 下载 `Retrace.exe` 双击即用；CI 使用 `windows-latest` 运行桌面测试、构建 exe 并执行 `--self-test`。命令行 / 脚本能力建议在 WSL 中使用。 |
 | **Linux** | 官方 CI 覆盖 | Ubuntu 24.04 × Python 3.9 / 3.10 / 3.11 / 3.12 全矩阵通过。 |
 | **macOS** | 可用，独立冒烟 | POSIX shell；`retrace ui` 正常；仓库带独立的 macOS Python 3.12 冒烟工作流（手动/每周）。 |
-| **Windows** | 建议 WSL | 原生 Windows 尚未纳入 CI；请在 WSL 中按 Linux 方式使用。 |
-| **Android / iOS** | 不支持 | Trace Viewer 是响应式网页，但记录运行需要本机 Python，不能在手机上直接采集。 |
+| **Android / iOS** | 只读查看 | 不安装 App：同一 Wi-Fi 下用手机浏览器打开桌面版给出的链接即可查看；手机本身不能采集运行记录。 |
 
 > [!TIP]
-> **下载后建议校验 SHA256**：只从本项目 [GitHub Releases](https://github.com/Pomelo8023/retrace/releases) 获取安装包；发布页每个资产都列出 SHA256。校验命令：`sha256sum retrace_local-0.3.0-py3-none-any.whl`（macOS 用 `shasum -a 256 retrace_local-0.3.0-py3-none-any.whl`）。`retrace-local` 目前还没有发布到 PyPI，请先从 Releases 或源码安装。
+> **下载后建议校验 SHA256**：只从本项目 [GitHub Releases](https://github.com/Pomelo8023/retrace/releases) 获取可执行文件和安装包；发布页会列出资产校验值。`retrace-local` 目前还没有发布到 PyPI，请先从 Releases 或源码安装。
 
 ---
 
 ## 常见问题
+
+<details>
+<summary><strong>我是新手，完全不会命令行，能用吗？</strong></summary>
+
+<br>
+
+能。Windows 用户下载 `Retrace.exe` 双击，浏览器打开中文控制台后：点一下按钮就能看内置示例；想运行自己的任务，只要在文本框里一行写一条命令（例如 `echo 你好 > hello.txt`、`dir`、`python --version`），点“开始运行并查看”即可。全程不需要打开终端或安装 Python。
+
+</details>
+
+<details>
+<summary><strong>为什么 Windows 提示“已保护你的电脑”？</strong></summary>
+
+<br>
+
+因为 `Retrace.exe` 是开源项目免费构建的，没有购买昂贵的代码签名证书，Windows SmartScreen 会对新发布、下载量还不多的程序给出默认提醒。确认你是从本项目官方 Releases 下载后，点“更多信息 → 仍要运行”即可。如果你不放心，也可以按“方式三”从源码运行，或自行查看 `.github/workflows/release.yml` 中的构建脚本。
+
+</details>
+
+<details>
+<summary><strong>手机打不开链接怎么办？</strong></summary>
+
+<br>
+
+按顺序检查：① 手机和电脑是否连接同一个 Wi-Fi（不是手机流量）；② 电脑控制台第 4 张卡片是否显示“已开启”并且能看到 `http://192.168...` 链接；③ Windows 防火墙第一次弹窗时是否允许了“专用网络”；④ 部分公共 Wi-Fi 开启了“AP 隔离”，设备之间不能互访，可改用手机热点让电脑连接。手机端只读，链接不是公网地址，关闭“手机访问”或退出桌面版后即失效。
+
+</details>
 
 <details>
 <summary><strong>它和 Make / just / Task / cron 日志有什么区别？</strong></summary>
@@ -228,7 +306,7 @@ Make、just、Task 是任务运行器，擅长“把命令跑起来”；cron �
 
 <br>
 
-不会。Retrace 不发起任何网络请求：运行记录写在项目的 `.retrace/runs/<run-id>/` 里，Trace Viewer 默认只监听 `127.0.0.1`，离线报告是单个 HTML 文件。注意：被执行的命令本身可能访问网络，这是脚本自己的行为。
+不会。Retrace 不发起任何网络请求：运行记录写在项目的 `.retrace/runs/<run-id>/` 里，运行记录查看器默认只监听 `127.0.0.1`，离线报告是单个 HTML 文件。手机访问只在你手动开启后，在当前局域网内临时提供只读页面。注意：被执行的命令本身可能访问网络，这是脚本自己的行为。
 
 </details>
 
@@ -246,25 +324,16 @@ Make、just、Task 是任务运行器，擅长“把命令跑起来”；cron �
 
 <br>
 
-Retrace 不会自动脱敏。日志、命令和离线报告都可能包含原始输出；`env_allowlist` 只记录变量是否存在及其值 SHA-256，但低熵值仍可能被猜出，**不要把密钥放进去**。分享运行目录或 `report.html` 之前请先人工检查；需要严格脱敏时，先在脚本里过滤输出。
+Retrace 不会自动脱敏。日志、命令和离线报告都可能包含原始输出；`env_allowlist` 只记录变量是否存在及其值 SHA-256，但低熵值仍可能被猜出，**不要把密钥放进去**。分享运行目录、手机链接或 `report.html` 之前请先人工检查；需要严格脱敏时，先在脚本里过滤输出。
 
 </details>
 
 <details>
-<summary><strong>为什么 Trace Viewer 是只读的？</strong></summary>
+<summary><strong>为什么运行记录查看器是只读的？</strong></summary>
 
 <br>
 
-查看器的职责是回看和排障，不负责启动、编辑或删除运行。只读设计让攻击面更小，也避免“点错按钮把现场改了”。启动、重跑和删除都留在命令行里，便于审计和脚本化。
-
-</details>
-
-<details>
-<summary><strong>支持 Windows 吗？</strong></summary>
-
-<br>
-
-目前正式测试的是 Linux；macOS 有独立冒烟工作流；原生 Windows 尚未纳入 CI。Windows 用户建议使用 WSL，按 Linux 方式安装和运行。由于运行时只依赖 Python 标准库，理论上任何带 POSIX shell 的环境都可以尝试运行。
+查看器的职责是回看和排障，不负责启动、编辑或删除运行。只读设计让攻击面更小，也避免“点错按钮把现场改了”。在桌面版里，启动任务、切换项目和开启手机访问都由只监听本机、带随机令牌的桌面控制台负责；命令行用户仍可用 `run` / `rerun` 等子命令。
 
 </details>
 
@@ -335,16 +404,17 @@ Retrace 不会自动脱敏。日志、命令和离线报告都可能包含原始
 - **使用问题或功能建议**：前往 [Issues](https://github.com/Pomelo8023/retrace/issues/new/choose) 选择模板提交；提交前请阅读 [CONTRIBUTING.md](CONTRIBUTING.md) 与 [docs/non-goals.md](docs/non-goals.md)。
 - **错误反馈请附现场**：优先附上 `retrace report <run-id>` 生成的 `report.html`（先移除敏感信息）或相关 `run.json` / `meta.json`，并写明版本号、操作系统、复现步骤。没有上下文的问题很难定位。
 - **安全漏洞**：请通过 [GitHub 私密安全报告](https://github.com/Pomelo8023/retrace/security/advisories/new) 提交，切勿在公开 Issue 中披露漏洞细节；也请先看 [SECURITY.md](SECURITY.md)。
-- **贡献代码**：欢迎 Issue、文档修正、测试和 PR；CI 会跑 31 个单元测试与 Ruff 检查。
+- **贡献代码**：欢迎 Issue、文档修正、测试和 PR；CI 会跑单元测试、Windows exe 构建冒烟与 Ruff 检查。
 - **关注更新**：查看 [Releases](https://github.com/Pomelo8023/retrace/releases) 与 [CHANGELOG.md](CHANGELOG.md)。如果这个工具对你有帮助，欢迎点一个 **Star** 支持项目。
 
 ---
 
 ## 免责声明
 
-- Retrace **不是沙箱**：命令以当前用户权限执行，请只在可信脚本上使用。
-- 日志、命令和离线报告可能包含原始输出与敏感信息，分享前请自行检查并脱敏。
+- Retrace **不是沙箱**：命令以当前用户权限执行，请只在可信脚本上使用。桌面版会在你确认后执行你填写的命令。
+- 日志、命令、手机只读页面和离线报告可能包含原始输出与敏感信息，分享前请自行检查并脱敏。
 - `rerun` 是便捷重跑，不会恢复缺失输入、回滚文件或撤销外部副作用。
+- 手机访问仅面向同一可信局域网，用完请关闭。
 - 本项目以 MIT 许可按“现状”提供，不承诺 100% 跨机器复现，也不对因使用本工具造成的损失承担责任。
 
 ## License

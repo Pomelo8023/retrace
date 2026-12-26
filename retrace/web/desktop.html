@@ -1,0 +1,451 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Retrace · 本地运行记录器</title>
+<style>
+:root{
+  --bg:#050b13; --panel:rgba(13,25,39,.78); --line:rgba(255,255,255,.09);
+  --text:#e9f1f6; --muted:#8da8b9; --dim:#658194; --accent:#22d3ee;
+  --green:#34d399; --amber:#f59e0b; --danger:#fb7185; --blue:#60a5fa;
+}
+*{box-sizing:border-box}
+html,body{min-height:100%}
+body{
+  margin:0; color:var(--text); background:var(--bg); min-height:100vh;
+  font-family:"PingFang SC","Hiragino Sans GB","Microsoft YaHei","Noto Sans CJK SC","Source Han Sans SC",Arial,sans-serif;
+  -webkit-font-smoothing:antialiased;
+}
+body::before{
+  content:""; position:fixed; inset:0; z-index:-2; pointer-events:none;
+  background:
+    radial-gradient(760px 420px at 88% -8%, rgba(34,211,238,.18), transparent 62%),
+    radial-gradient(680px 460px at 2% 104%, rgba(124,58,237,.2), transparent 64%),
+    linear-gradient(140deg,#07111d 0%,#081521 48%,#04101a 100%);
+}
+body::after{
+  content:""; position:fixed; inset:0; z-index:-1; pointer-events:none; opacity:.5;
+  background-image:linear-gradient(rgba(255,255,255,.032) 1px, transparent 1px),linear-gradient(90deg, rgba(255,255,255,.032) 1px, transparent 1px);
+  background-size:44px 44px;
+  mask-image:linear-gradient(to bottom, rgba(0,0,0,.85), transparent 88%);
+}
+.wrap{max-width:1160px; margin:0 auto; padding:26px 24px 44px}
+.top{display:flex; align-items:center; justify-content:space-between; gap:16px; flex-wrap:wrap; margin-bottom:34px}
+.brand{display:flex; align-items:center; gap:12px}
+.mark{width:46px; height:46px; border-radius:15px; display:grid; place-items:center; background:linear-gradient(145deg,#17233f,#0b1220 60%,#050914); border:1px solid rgba(255,255,255,.16); box-shadow:0 10px 26px rgba(0,0,0,.35)}
+.mark svg{width:27px; height:27px}
+.brand strong{display:block; font-size:21px; letter-spacing:-.4px; line-height:1.1}
+.brand small{display:block; color:var(--muted); font-size:12px; margin-top:4px; letter-spacing:.4px}
+.top-right{display:flex; align-items:center; gap:10px; flex-wrap:wrap}
+.pill{display:inline-flex; align-items:center; gap:8px; padding:9px 13px; border-radius:999px; border:1px solid var(--line); background:rgba(255,255,255,.035); color:#b8d4df; font-size:12.5px}
+.pill i{width:7px; height:7px; border-radius:50%; background:var(--green); box-shadow:0 0 0 4px rgba(52,211,153,.12)}
+.hero{display:grid; grid-template-columns:minmax(0,1.35fr) minmax(300px,.65fr); gap:26px; align-items:stretch; margin-bottom:22px}
+.kicker{display:inline-block; color:var(--accent); font-size:12px; font-weight:700; letter-spacing:2.6px; margin-bottom:14px}
+.hero h1{margin:0 0 16px; font-size:clamp(34px,4.4vw,56px); line-height:1.13; letter-spacing:-1.8px; font-weight:800}
+.hero h1 em{font-style:normal; color:#8de8f4}
+.hero p{margin:0; color:#a9c2d1; font-size:16px; line-height:1.8; max-width:620px}
+.hero-note{margin-top:20px; display:flex; flex-wrap:wrap; gap:8px}
+.chip{font-size:12.5px; color:#bfe7ee; padding:7px 12px; border-radius:999px; border:1px solid rgba(255,255,255,.1); background:rgba(255,255,255,.04)}
+.status-card{
+  border-radius:24px; padding:22px; display:flex; flex-direction:column; justify-content:space-between; gap:18px;
+  background:linear-gradient(165deg,rgba(16,33,50,.9),rgba(7,16,27,.9)); border:1px solid var(--line);
+  box-shadow:0 24px 60px rgba(0,0,0,.3), inset 0 1px 0 rgba(255,255,255,.06); backdrop-filter:blur(18px);
+}
+.status-head{display:flex; align-items:center; justify-content:space-between; gap:10px}
+.status-head span{font-size:12px; color:var(--dim); letter-spacing:1.2px}
+.badge{font-size:11.5px; padding:5px 9px; border-radius:999px; background:rgba(52,211,153,.12); color:#7ee7b8; border:1px solid rgba(52,211,153,.3); white-space:nowrap}
+.status-project{font-size:20px; font-weight:700; word-break:break-all}
+.status-meta{display:grid; grid-template-columns:repeat(3,1fr); gap:8px}
+.meta-box{border:1px solid rgba(255,255,255,.07); background:rgba(255,255,255,.03); border-radius:12px; padding:10px}
+.meta-box b{display:block; font-size:18px; font-weight:700}
+.meta-box small{display:block; color:var(--dim); font-size:11px; margin-top:3px}
+.path-line{font-family:"SFMono-Regular",Consolas,"Liberation Mono",Menlo,monospace; font-size:11px; color:#7894a7; word-break:break-all; line-height:1.6}
+.grid{display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:18px}
+.card{
+  display:flex; flex-direction:column; border-radius:22px; padding:24px;
+  background:linear-gradient(160deg,rgba(17,32,48,.82),rgba(8,17,29,.84)); border:1px solid var(--line);
+  box-shadow:0 18px 44px rgba(0,0,0,.24), inset 0 1px 0 rgba(255,255,255,.05);
+  backdrop-filter:blur(18px);
+}
+.card.featured{border-color:rgba(34,211,238,.3); background:linear-gradient(160deg,rgba(14,42,57,.84),rgba(7,17,29,.86)); box-shadow:0 18px 50px rgba(0,0,0,.28), 0 0 0 1px rgba(34,211,238,.06), inset 0 1px 0 rgba(255,255,255,.06)}
+.card-top{display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:16px}
+.num{font-family:"SFMono-Regular",Consolas,monospace; font-size:12px; color:var(--dim); letter-spacing:1px}
+.tag{font-size:11px; padding:5px 9px; border-radius:999px; border:1px solid rgba(255,255,255,.11); color:#abc2d1; background:rgba(255,255,255,.04); white-space:nowrap}
+.tag.green{color:#7ee7b8; border-color:rgba(52,211,153,.3); background:rgba(52,211,153,.1)}
+.tag.blue{color:#9fd8ff; border-color:rgba(96,165,250,.3); background:rgba(96,165,250,.1)}
+.tag.on{color:#7ee7b8; border-color:rgba(52,211,153,.3); background:rgba(52,211,153,.1)}
+.card h2{margin:0 0 10px; font-size:21px; letter-spacing:-.4px}
+.card p{margin:0 0 16px; color:#9db6c7; font-size:14px; line-height:1.75}
+.card p code{font-family:"SFMono-Regular",Consolas,monospace; font-size:12.5px; color:#bfe7ee; background:rgba(255,255,255,.055); padding:2px 6px; border-radius:6px}
+.card .checks{list-style:none; padding:0; margin:0 0 20px; display:flex; flex-direction:column; gap:8px; color:#bfd3df; font-size:13px}
+.card .checks li::before{content:"✓"; color:var(--green); margin-right:8px; font-weight:700}
+.card label{display:block; color:#9fb8c8; font-size:12.5px; margin:0 0 12px}
+.card input,.card textarea{
+  display:block; width:100%; margin-top:7px; padding:11px 12px; border-radius:11px; border:1px solid rgba(255,255,255,.11);
+  background:rgba(3,10,18,.6); color:var(--text); font:inherit; font-size:13.5px; outline:none;
+}
+.card textarea{resize:vertical; min-height:108px; line-height:1.6; font-family:"SFMono-Regular",Consolas,"Liberation Mono",Menlo,monospace; font-size:12.5px}
+.card input:focus,.card textarea:focus{border-color:rgba(34,211,238,.55); box-shadow:0 0 0 3px rgba(34,211,238,.1)}
+.btn{
+  display:inline-flex; align-items:center; justify-content:center; gap:8px; border:1px solid rgba(255,255,255,.14);
+  background:rgba(255,255,255,.045); color:var(--text); font:inherit; font-size:13.5px; font-weight:600;
+  padding:11px 16px; border-radius:12px; cursor:pointer; text-decoration:none; transition:.16s ease; white-space:nowrap;
+}
+.btn:hover{background:rgba(255,255,255,.085); transform:translateY(-1px)}
+.btn.primary{background:linear-gradient(135deg,#22d3ee,#34d399); color:#04131b; border-color:transparent; box-shadow:0 10px 22px rgba(34,211,238,.18)}
+.btn.primary:hover{filter:brightness(1.06); background:linear-gradient(135deg,#22d3ee,#34d399)}
+.btn.ghost{background:rgba(255,255,255,.035)}
+.btn.small{font-size:12.5px; padding:9px 13px}
+.btn:disabled{opacity:.55; cursor:not-allowed; transform:none}
+.card .btn{margin-top:auto; align-self:flex-start}
+.row{display:flex; align-items:center; gap:10px; flex-wrap:wrap}
+.row .btn{margin-top:0}
+.form-msg{min-height:18px; margin-top:10px; font-size:12.5px; color:var(--muted)}
+.form-msg.error{color:#ff9cae}
+.form-msg.ok{color:#7ee7b8}
+.phone-box{border:1px solid rgba(255,255,255,.09); background:rgba(3,10,18,.42); border-radius:14px; padding:14px; margin-bottom:14px}
+.phone-url{font-family:"SFMono-Regular",Consolas,"Liberation Mono",Menlo,monospace; font-size:12.5px; color:#bfe7ee; word-break:break-all; line-height:1.55; margin-bottom:12px}
+.phone-url.off{color:var(--dim)}
+.steps{margin:0 0 12px; padding-left:19px; color:#a9c2d1; font-size:12.5px; line-height:1.9}
+.note{margin:0 !important; font-size:12px !important; color:#c8ab74 !important; line-height:1.65 !important}
+footer{display:flex; justify-content:space-between; gap:12px; flex-wrap:wrap; color:var(--dim); font-size:12px; margin-top:26px; line-height:1.7}
+footer a{color:#8fb8c9; text-decoration:none}
+footer a:hover{text-decoration:underline}
+@media (max-width:860px){
+  .hero{grid-template-columns:1fr}
+  .grid{grid-template-columns:1fr}
+  .wrap{padding:20px 16px 36px}
+  .top{margin-bottom:24px}
+  .hero h1{letter-spacing:-.8px}
+}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <div class="brand">
+      <div class="mark" aria-hidden="true">
+        <svg viewBox="10 10 236 236" fill="none">
+          <path d="M64 130h30l18-46 26 92 20-58 12 22h22" stroke="url(#grad)" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"/>
+          <defs>
+            <linearGradient id="grad" x1="64" y1="84" x2="192" y2="176" gradientUnits="userSpaceOnUse">
+              <stop stop-color="#67e8f9"/><stop offset=".55" stop-color="#22d3ee"/><stop offset="1" stop-color="#34d399"/>
+            </linearGradient>
+          </defs>
+        </svg>
+      </div>
+      <div>
+        <strong>Retrace</strong>
+        <small>本地运行记录器 · 桌面版</small>
+      </div>
+    </div>
+    <div class="top-right">
+      <span class="pill"><i></i>本地运行 · 数据不出电脑</span>
+      <a class="btn ghost small" id="viewerTop" href="#" target="_blank" rel="noopener">打开运行记录 ↗</a>
+      <button class="btn ghost small" id="quitApp" type="button">退出桌面版</button>
+    </div>
+  </header>
+
+  <section class="hero">
+    <div>
+      <span class="kicker">双击打开 · 不用命令行</span>
+      <h1>先看一遍现场，<br><em>再跑自己的任务。</em></h1>
+      <p>已经内置 3 次示例运行：一次通过、一次失败、一次重跑修复。你可以先打开看看长什么样，也可以直接写两行命令跑一个自己的任务。手机连同一个 Wi-Fi 也能只读查看。</p>
+      <div class="hero-note">
+        <span class="chip">无需安装 Python</span>
+        <span class="chip">中文界面</span>
+        <span class="chip">离线可用</span>
+        <span class="chip">手机浏览器直连</span>
+      </div>
+    </div>
+    <div class="status-card">
+      <div>
+        <div class="status-head"><span>当前项目</span><span class="badge">已就绪</span></div>
+        <div class="status-project" id="projectName">demo</div>
+      </div>
+      <div class="status-meta">
+        <div class="meta-box"><b id="runCount">—</b><small>运行记录</small></div>
+        <div class="meta-box"><b>只读</b><small>查看器</small></div>
+        <div class="meta-box"><b id="version">v—</b><small>版本</small></div>
+      </div>
+      <div class="path-line" id="projectPath">—</div>
+    </div>
+  </section>
+
+  <section class="grid">
+    <article class="card featured" id="demoCard">
+      <div class="card-top"><span class="num">01</span><span class="tag green">内置示例</span></div>
+      <h2>先看看示例运行</h2>
+      <p>打开 <code>nightly-report</code> 的示例运行记录查看器：左侧是运行列表，右侧能看步骤时间线、日志、输入输出哈希和重跑来源。</p>
+      <ul class="checks">
+        <li>不用准备环境，点开就看</li>
+        <li>只读界面，不会改动任何记录</li>
+        <li>手机端也能看（见右下角）</li>
+      </ul>
+      <button class="btn primary" id="openDemo" type="button">打开示例运行记录 ↗</button>
+    </article>
+
+    <article class="card">
+      <div class="card-top"><span class="num">02</span><span class="tag blue">新建任务</span></div>
+      <h2>写两行命令，立即运行</h2>
+      <p>一行就是一步；任何一步失败都会停下并保留现场。跑完自动打开运行记录。Windows 下使用系统命令（如 <code>echo</code>、<code>dir</code>）。</p>
+      <label>任务名称
+        <input id="taskName" value="我的第一个任务" maxlength="60" autocomplete="off">
+      </label>
+      <label>步骤命令（每行一条）
+        <textarea id="taskCommands" rows="4" spellcheck="false" placeholder="例如：echo 你好 &gt; hello.txt"></textarea>
+      </label>
+      <div class="row">
+        <button class="btn ghost small" id="fillSample" type="button">填入示例</button>
+        <button class="btn primary" id="runTask" type="button">开始运行并查看 ↗</button>
+      </div>
+      <div class="form-msg" id="taskMsg" role="status" aria-live="polite"></div>
+    </article>
+
+    <article class="card">
+      <div class="card-top"><span class="num">03</span><span class="tag">已有项目</span></div>
+      <h2>打开电脑里已有的项目</h2>
+      <p>粘贴项目文件夹路径。只要目录里有 <code>retrace.json</code> 或 <code>.retrace/runs</code>，就能直接查看里面的运行记录。</p>
+      <label>项目文件夹路径
+        <input id="projectPathInput" placeholder="例如 C:\Users\你\my-project" autocomplete="off" spellcheck="false">
+      </label>
+      <button class="btn ghost" id="openProject" type="button">打开这个项目 ↗</button>
+      <div class="form-msg" id="projectMsg" role="status" aria-live="polite"></div>
+    </article>
+
+    <article class="card" id="phoneCard">
+      <div class="card-top"><span class="num">04</span><span class="tag" id="lanTag">未开启</span></div>
+      <h2>手机上也看一眼</h2>
+      <p>手机和电脑连同一个 Wi-Fi，在手机浏览器打开下面的地址就行：只读、不装 App、不需要登录。</p>
+      <div class="phone-box">
+        <div class="phone-url off" id="lanUrl">点击下方按钮后显示手机链接</div>
+        <div class="row">
+          <button class="btn ghost small" id="copyLan" type="button" disabled>复制链接</button>
+          <button class="btn primary small" id="toggleLan" type="button">开启手机访问</button>
+        </div>
+      </div>
+      <ol class="steps">
+        <li>确认手机和电脑连接同一个 Wi-Fi</li>
+        <li>点击“开启手机访问”，复制上面的链接</li>
+        <li>在手机浏览器里粘贴并打开</li>
+      </ol>
+      <p class="note">提示：只读页面，同一 Wi-Fi 下拿到链接的设备都能查看运行日志；请只在可信网络开启，用完可点“关闭”。</p>
+    </article>
+  </section>
+
+  <footer>
+    <span>Retrace 桌面版 · 所有运行记录只保存在这台电脑的 <code id="workspacePath">工作目录</code> · 用完后点右上角“退出桌面版”</span>
+    <span><a href="https://github.com/Pomelo8023/retrace" target="_blank" rel="noopener">GitHub 仓库 ↗</a> · <a href="#" id="viewerFoot" target="_blank" rel="noopener">运行记录查看器 ↗</a></span>
+  </footer>
+</div>
+
+<script>
+const TOKEN = "__RETRACE_TOKEN__";
+const appState = { data: null, busy: false };
+const $ = (id) => document.getElementById(id);
+
+async function api(path, payload, method = "GET") {
+  const options = {
+    method,
+    cache: "no-store",
+    headers: { "X-Retrace-Desktop-Token": TOKEN },
+  };
+  if (payload !== undefined) {
+    options.headers["Content-Type"] = "application/json";
+    options.body = JSON.stringify(payload);
+  }
+  let response;
+  try {
+    response = await fetch(path, options);
+  } catch (error) {
+    throw new Error("连接不上本地控制台，请重新打开 Retrace");
+  }
+  let data = {};
+  try { data = await response.json(); } catch (error) { /* ignore */ }
+  if (!response.ok) throw new Error(data.error || `请求失败（${response.status}）`);
+  return data;
+}
+
+function setMsg(id, text, kind = "") {
+  const node = $(id);
+  node.textContent = text || "";
+  node.className = "form-msg" + (kind ? " " + kind : "");
+}
+
+function applyState(data) {
+  appState.data = data;
+  $("projectName").textContent = data.project_name || "当前项目";
+  $("projectPath").textContent = data.project || "";
+  $("runCount").textContent = String(data.run_count ?? 0);
+  $("version").textContent = "v" + (data.version || "—");
+  $("workspacePath").textContent = data.workspace || "工作目录";
+  $("viewerTop").href = data.viewer_url;
+  $("viewerFoot").href = data.viewer_url;
+  const tag = $("lanTag");
+  const url = $("lanUrl");
+  const copy = $("copyLan");
+  const toggle = $("toggleLan");
+  if (data.lan_enabled) {
+    tag.textContent = "已开启";
+    tag.className = "tag on";
+    toggle.textContent = "关闭手机访问";
+    copy.disabled = !data.lan_url;
+    if (data.lan_url) {
+      url.textContent = data.lan_url;
+      url.className = "phone-url";
+    } else {
+      url.textContent = "已开启，但没有检测到局域网地址；请确认电脑已连接 Wi-Fi / 局域网";
+      url.className = "phone-url off";
+    }
+  } else {
+    tag.textContent = "未开启";
+    tag.className = "tag";
+    toggle.textContent = "开启手机访问";
+    copy.disabled = true;
+    url.textContent = "点击下方按钮后显示手机链接";
+    url.className = "phone-url off";
+  }
+}
+
+async function refresh() {
+  try {
+    applyState(await api("/api/state"));
+  } catch (error) {
+    setMsg("taskMsg", error.message, "error");
+  }
+}
+
+function preopenTab() {
+  const tab = window.open("about:blank", "_blank");
+  if (tab) tab.opener = null;
+  return tab;
+}
+
+function goToViewer(tab, url) {
+  if (tab) {
+    tab.location.href = url;
+  } else {
+    window.location.href = url;
+  }
+}
+
+$("openDemo").addEventListener("click", async () => {
+  const tab = preopenTab();
+  try {
+    const data = await api("/api/open-demo", {});
+    applyState(data.state);
+    goToViewer(tab, data.state.viewer_url);
+  } catch (error) {
+    if (tab) tab.close();
+    setMsg("taskMsg", error.message, "error");
+  }
+});
+
+$("fillSample").addEventListener("click", () => {
+  const steps = (appState.data && appState.data.sample_steps) || [];
+  $("taskCommands").value = steps.join("\n");
+  if (!$("taskName").value.trim()) $("taskName").value = "第一次试跑";
+  $("taskMsg").textContent = "已填入示例命令，点“开始运行并查看”试试。";
+  $("taskMsg").className = "form-msg";
+  $("taskCommands").focus();
+});
+
+$("runTask").addEventListener("click", async () => {
+  if (appState.busy) return;
+  const name = $("taskName").value.trim();
+  const commands = $("taskCommands").value.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+  if (!name) { setMsg("taskMsg", "请先填写任务名称", "error"); return; }
+  if (!commands.length) { setMsg("taskMsg", "请填写至少一条步骤命令", "error"); return; }
+  const tab = preopenTab();
+  appState.busy = true;
+  $("runTask").disabled = true;
+  $("runTask").textContent = "正在运行…";
+  setMsg("taskMsg", "正在执行，请稍候…");
+  try {
+    const data = await api("/api/run-task", { name, commands }, "POST");
+    applyState(data.state);
+    const run = data.run || {};
+    if (run.status === "passed") {
+      setMsg("taskMsg", "运行完成：全部步骤通过，正在打开运行记录。", "ok");
+    } else {
+      const failed = run.failed_step ? `（失败步骤：${run.failed_step}）` : "";
+      setMsg("taskMsg", "运行已记录，但有步骤失败" + failed + "，正在打开现场。", "error");
+    }
+    goToViewer(tab, data.state.viewer_url);
+  } catch (error) {
+    if (tab) tab.close();
+    setMsg("taskMsg", error.message, "error");
+  } finally {
+    appState.busy = false;
+    $("runTask").disabled = false;
+    $("runTask").textContent = "开始运行并查看 ↗";
+  }
+});
+
+$("openProject").addEventListener("click", async () => {
+  const path = $("projectPathInput").value.trim();
+  if (!path) { setMsg("projectMsg", "请填写项目文件夹路径", "error"); return; }
+  const tab = preopenTab();
+  setMsg("projectMsg", "正在打开…");
+  try {
+    const data = await api("/api/open-project", { path }, "POST");
+    applyState(data.state);
+    setMsg("projectMsg", "已打开：" + data.state.project, "ok");
+    goToViewer(tab, data.state.viewer_url);
+  } catch (error) {
+    if (tab) tab.close();
+    setMsg("projectMsg", error.message, "error");
+  }
+});
+
+$("toggleLan").addEventListener("click", async () => {
+  if (!appState.data) return;
+  const enable = !appState.data.lan_enabled;
+  $("toggleLan").disabled = true;
+  try {
+    const data = await api("/api/lan", { enabled: enable }, "POST");
+    applyState(data.state);
+    if (enable && data.state.lan_url) {
+      try { await navigator.clipboard.writeText(data.state.lan_url); } catch (error) { /* ignore */ }
+    }
+  } catch (error) {
+    setMsg("taskMsg", error.message, "error");
+  } finally {
+    $("toggleLan").disabled = false;
+  }
+});
+
+$("copyLan").addEventListener("click", async () => {
+  const url = appState.data && appState.data.lan_url;
+  if (!url) return;
+  let copied = false;
+  try {
+    await navigator.clipboard.writeText(url);
+    copied = true;
+  } catch (error) {
+    const area = document.createElement("textarea");
+    area.value = url;
+    document.body.appendChild(area);
+    area.select();
+    try { copied = document.execCommand("copy"); } catch (err) { copied = false; }
+    area.remove();
+  }
+  const button = $("copyLan");
+  button.textContent = copied ? "已复制 ✓" : "复制失败，请手动选择";
+  setTimeout(() => { button.textContent = "复制链接"; }, 1800);
+});
+
+$("quitApp").addEventListener("click", async () => {
+  const ok = window.confirm("确定退出 Retrace 桌面版吗？退出后手机访问和本地查看器都会停止。");
+  if (!ok) return;
+  try {
+    await api("/api/shutdown", {});
+  } catch (error) { /* 服务端可能先一步关闭连接 */ }
+  document.querySelector(".wrap").innerHTML = '<div class="card" style="max-width:600px;margin:90px auto;text-align:left"><div class="tag green" style="display:inline-block;margin-bottom:14px">已安全退出</div><h2 style="margin:0 0 12px;font-size:26px">Retrace 桌面版已退出</h2><p style="margin:0 0 10px;color:#a9c2d1;line-height:1.8;font-size:14px">手机访问和本地查看器都已停止，现在可以关闭这个页面了。下次双击 <code>Retrace.exe</code> 就能重新打开。</p></div>';
+});
+
+refresh();
+</script>
+</body>
+</html>

@@ -1,0 +1,42 @@
+{
+  "name": "nightly-report",
+  "env_allowlist": [
+    "LANG"
+  ],
+  "steps": [
+    {
+      "id": "collect",
+      "run": "mkdir -p build && printf 'alpha\\nbeta\\ngamma\\n' > build/raw.txt",
+      "outputs": [
+        "build/raw.txt"
+      ]
+    },
+    {
+      "id": "validate",
+      "run": "test ! -f fail.flag && test -s build/raw.txt",
+      "inputs": [
+        "build/raw.txt"
+      ]
+    },
+    {
+      "id": "summarize",
+      "run": "wc -l < build/raw.txt | tr -d ' ' > build/summary.txt",
+      "inputs": [
+        "build/raw.txt"
+      ],
+      "outputs": [
+        "build/summary.txt"
+      ]
+    },
+    {
+      "id": "publish",
+      "run": "mkdir -p dist && cp build/summary.txt dist/summary.txt",
+      "inputs": [
+        "build/summary.txt"
+      ],
+      "outputs": [
+        "dist/summary.txt"
+      ]
+    }
+  ]
+}

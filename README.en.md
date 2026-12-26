@@ -1,12 +1,6 @@
 <div align="center">
 
-<img src="docs/images/logo.svg" width="88" alt="Retrace logo">
-
-# Retrace
-
-**Local-first run recorder and trace viewer for shell scripts and cron jobs**
-
-Wrap a script or scheduled job in a lightweight black box: every run records commands, durations, exit codes, stdout/stderr, declared inputs/outputs and SHA-256 hashes. See what happened, compare against a previous run, rerun from a failed step, and share a single-file HTML report.
+<img src="docs/images/banner-en.svg" width="100%" alt="Retrace — local-first run recorder and trace viewer for shell scripts and cron jobs">
 
 <p>
   <a href="https://github.com/Pomelo8023/retrace/releases/latest">
@@ -18,17 +12,24 @@ Wrap a script or scheduled job in a lightweight black box: every run records com
   <a href="https://github.com/Pomelo8023/retrace/stargazers">
     <img src="https://img.shields.io/github/stars/Pomelo8023/retrace?style=flat-square&color=f59e0b&label=Stars" alt="GitHub Stars">
   </a>
-  <a href="https://github.com/Pomelo8023/retrace/actions/workflows/ci.yml">
-    <img src="https://github.com/Pomelo8023/retrace/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI">
-  </a>
-  <img src="https://img.shields.io/badge/Platform-Linux%20%7C%20macOS%20%7C%20WSL-2d3748?style=flat-square" alt="Supported Platforms">
-  <img src="https://img.shields.io/badge/Python-3.9%2B-3776AB?style=flat-square&logo=python&logoColor=white" alt="Python 3.9+">
-  <img src="https://img.shields.io/badge/runtime%20dependencies-0-22c55e?style=flat-square" alt="Zero Runtime Dependencies">
   <img src="https://img.shields.io/badge/License-MIT-green?style=flat-square" alt="MIT License">
 </p>
 
 <p>
-  <strong><a href="#installation">Install</a></strong>
+  <a href="https://github.com/Pomelo8023/retrace/actions/workflows/ci.yml">
+    <img src="https://github.com/Pomelo8023/retrace/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI">
+  </a>
+  <img src="https://img.shields.io/badge/Windows%20exe-double--click-22d3ee?style=flat-square" alt="Windows exe">
+  <img src="https://img.shields.io/badge/Platform-Windows%20%7C%20Linux%20%7C%20macOS-2d3748?style=flat-square" alt="Supported Platforms">
+  <img src="https://img.shields.io/badge/runtime%20dependencies-0-22c55e?style=flat-square" alt="Zero Runtime Dependencies">
+</p>
+
+<p>
+  <strong><a href="#windows-desktop-quick-start">Windows quick start</a></strong>
+  &nbsp;·&nbsp;
+  <a href="#mobile-read-only-viewer">Mobile</a>
+  &nbsp;·&nbsp;
+  <a href="#installation">Install</a>
   &nbsp;·&nbsp;
   <a href="#preview">Preview</a>
   &nbsp;·&nbsp;
@@ -41,20 +42,52 @@ Wrap a script or scheduled job in a lightweight black box: every run records com
   <a href="README.md">简体中文</a>
 </p>
 
+Wrap a script or scheduled job in a lightweight black box: every run records commands, timing, exit codes, logs and SHA-256 hashes. Inspect what happened, compare runs, rerun from a failed step, and share a single-file HTML report.
+
+**On Windows, no Python or command line is needed: download `Retrace.exe`, double-click, and use the Chinese desktop console.** The desktop UI is Chinese-first; the CLI remains available in English.
+
 <br>
 
-<img src="docs/images/showcase-hero.png" width="960" alt="Retrace hero: desktop Trace Viewer and responsive mobile UI">
+<img src="docs/images/showcase-hero.png" width="100%" alt="Retrace Chinese desktop console and mobile read-only viewer">
 
 </div>
 
 ---
 
+<a id="windows-desktop-quick-start"></a>
+
+## Windows desktop quick start (4 steps)
+
+> Windows 10 / 11 (64-bit). Python and all runtime dependencies are bundled inside the executable.
+
+1. **Download** `Retrace.exe` from the [latest GitHub Release](https://github.com/Pomelo8023/retrace/releases/latest) (direct link: <https://github.com/Pomelo8023/retrace/releases/latest/download/Retrace.exe>).
+2. **Double-click it.** Your browser opens the Chinese desktop console at `http://127.0.0.1:xxxxx/`. If SmartScreen says “Windows protected your PC”, choose **More info → Run anyway** — normal for an unsigned open-source executable.
+3. **Look at the sample first.** Click **打开示例运行记录**: three bundled runs (passed, failed, fixed by rerun) open in the Chinese record viewer with steps, logs, exit codes, hashes and rerun lineage.
+4. **Run your own task.** Back on the home page, type one command per line (for example `echo hello > hello.txt`) and click **开始运行并查看**, or paste an existing project folder path in card 3. Click **退出桌面版** in the top-right corner when finished.
+
+Data stays in `%LOCALAPPDATA%\Retrace\workspace` on your PC. Closing the browser tab does not stop the program; double-click `Retrace.exe` again to reopen the console, or use the exit button to stop both the viewer and mobile access.
+
+<a id="mobile-read-only-viewer"></a>
+
+### Mobile: read-only viewer over the same Wi-Fi
+
+No app, no account, no install:
+
+1. Connect the phone and the PC to the **same Wi-Fi**.
+2. In card 4 (**手机上也看一眼**) of the desktop console, click **开启手机访问**; the link (like `http://192.168.x.x:xxxxx/`) is copied automatically.
+3. Send the link to the phone and open it in the phone browser to inspect runs and step logs.
+
+The link is LAN-only and exists only while the desktop app is open with mobile access enabled; it is read-only and cannot start tasks. Turn it off when done, and allow Retrace on private networks if Windows Firewall asks. If the phone cannot connect, check AP isolation on public Wi-Fi or use a phone hotspot.
+
+---
+
 ## Features
 
-One responsive, read-only interface for desktop and mobile, adapting to the screen width.
+A Chinese-first desktop console, responsive record viewer and mobile read-only view share one interface.
 
 | Use case | What it does |
 | :--- | :--- |
+| **Beginner desktop app** | Double-click `Retrace.exe` for the Chinese console: bundled demo runs, a form to run multi-step tasks without a terminal, open an existing project folder, and one-click read-only mobile access. |
 | **Record & trace** | `retrace run` executes steps in order and stops on first failure; records command, duration, exit code, stdout/stderr, declared inputs/outputs and SHA-256 under `.retrace/runs/<run-id>/`. |
 | **Compare & rerun** | `retrace diff` compares two runs semantically; `retrace rerun --from` resumes from a chosen step and records rerun provenance; `retrace export` zips an entire run. |
 | **Local Trace Viewer** | `retrace ui` serves a local read-only viewer: dark glass UI, search/status filters, summary cards, step timeline, logs/hashes/raw records, ZIP export, 5-second silent refresh, and keyboard shortcuts. |
@@ -63,22 +96,28 @@ One responsive, read-only interface for desktop and mobile, adapting to the scre
 | **Read-only by design** | The viewer exposes `GET` endpoints only and binds `127.0.0.1` by default; log paths are contained in the run directory, capped at 2 MiB per stream, with CSP, `nosniff`, `X-Frame-Options: DENY` and other safety headers. |
 
 > [!NOTE]
-> **Scope**: v0.3 targets linear shell steps and cron jobs, stopping on first failure. It is not a DAG workflow platform: no parallel scheduling, container isolation, accounts, or SaaS. Reruns are a convenience, not a hermetic replay — they do not restore missing inputs or undo side effects.
+> **Scope**: v0.4 targets linear shell steps and cron jobs, stopping on first failure. It is not a DAG workflow platform: no parallel scheduling, container isolation, accounts, or SaaS. Reruns are a convenience, not a hermetic replay — they do not restore missing inputs or undo side effects.
 
 ---
 
 ## Preview
 
-### Desktop · failure context, four-step pipeline, rerun badge
+### Desktop console · Chinese home page with four cards
 
 <p align="center">
-  <img src="docs/images/showcase-desktop.png" width="960" alt="Desktop Trace Viewer showing a failed run, a four-step pipeline and a rerun badge, with terminal rerun/report commands overlaid">
+  <img src="docs/images/desktop-hub.png" width="960" alt="Retrace Chinese desktop console: demo runs, task form, open project and mobile access card">
 </p>
 
-### Mobile · live viewer and offline report side by side
+### Record viewer · steps, logs and Chinese detail panel
 
 <p align="center">
-  <img src="docs/images/showcase-mobile.png" width="960" alt="Two mobile screens: live Trace Viewer on the left, offline HTML report on the right">
+  <img src="docs/images/desktop-viewer.png" width="960" alt="Retrace Chinese record viewer: run list, steps, command, exit code and stdout">
+</p>
+
+### Mobile · read-only over the same Wi-Fi
+
+<p align="center">
+  <img src="docs/images/showcase-mobile.png" width="960" alt="Mobile Chinese read-only viewer and desktop console">
 </p>
 
 <details>
@@ -153,30 +192,32 @@ Minimal `retrace.json`:
 
 ## Installation
 
-### Option 1: download a Release package (recommended)
+### Option 1: Windows one-click app (recommended for beginners)
 
-Open the [latest GitHub Release](https://github.com/Pomelo8023/retrace/releases/latest) and grab an asset:
+Open the [latest GitHub Release](https://github.com/Pomelo8023/retrace/releases/latest), download **`Retrace.exe`** (available from v0.4.0), and double-click it. No Python installation is required.
 
-- `retrace_local-0.3.0-py3-none-any.whl` — installable wheel (38.7 KB)
-- `retrace_local-0.3.0.tar.gz` — source archive (56.7 KB)
+- Single portable executable with Python runtime and UI assets bundled;
+- On first launch it prepares sample runs in `%LOCALAPPDATA%\Retrace\workspace`;
+- To remove it completely, exit the desktop app and delete `Retrace.exe` and `%LOCALAPPDATA%\Retrace`.
+
+### Option 2: Python package (Linux / macOS / WSL, or CLI users)
+
+Open the [latest GitHub Release](https://github.com/Pomelo8023/retrace/releases/latest) and grab:
+
+- `retrace_local-0.4.0-py3-none-any.whl` — installable wheel
+- `retrace_local-0.4.0.tar.gz` — source archive
 
 Install and verify:
 
 ```bash
-python3 -m pip install retrace_local-0.3.0-py3-none-any.whl
+python3 -m pip install retrace_local-0.4.0-py3-none-any.whl
 retrace --version
 retrace init ./demo
 retrace run ./demo/retrace.json
 retrace ui --project ./demo
 ```
 
-Or install directly from the latest download URL:
-
-```bash
-python3 -m pip install "https://github.com/Pomelo8023/retrace/releases/latest/download/retrace_local-0.3.0-py3-none-any.whl"
-```
-
-### Option 2: run from source
+### Option 3: run from source
 
 ```bash
 git clone https://github.com/Pomelo8023/retrace.git
@@ -193,13 +234,13 @@ retrace --version
 
 | Platform | Status | Notes |
 | :--- | :--- | :--- |
+| **Windows 10/11** | CI-built and smoke-tested | Download `Retrace.exe` and double-click. CI runs desktop tests on `windows-latest`, builds the exe and runs `--self-test`. Use the CLI inside WSL when scripting. |
 | **Linux** | Official CI | Ubuntu 24.04 × Python 3.9 / 3.10 / 3.11 / 3.12, all green. |
 | **macOS** | Works, separate smoke | POSIX shell; `retrace ui` works; the repo includes an independent macOS Python 3.12 smoke workflow (manual / weekly). |
-| **Windows** | Use WSL | Native Windows is not in CI yet; use Retrace inside WSL as on Linux. |
-| **Android / iOS** | Not supported | The Trace Viewer is responsive, but recording runs needs a local Python runtime; mobile cannot collect runs directly. |
+| **Android / iOS** | Read-only viewing | No app needed: open the LAN link from the desktop console in a mobile browser. Phones cannot record runs themselves. |
 
 > [!TIP]
-> **Verify SHA256 after downloading**: download only from [GitHub Releases](https://github.com/Pomelo8023/retrace/releases); each asset lists its SHA256 on the release page. Verify with `sha256sum retrace_local-0.3.0-py3-none-any.whl` (macOS: `shasum -a 256 retrace_local-0.3.0-py3-none-any.whl`). `retrace-local` is not on PyPI yet — install from Releases or source.
+> **Verify checksums after downloading**: download only from [GitHub Releases](https://github.com/Pomelo8023/retrace/releases); release assets list checksums. `retrace-local` is not on PyPI yet — install from Releases or source.
 
 ---
 
@@ -264,7 +305,7 @@ The viewer exists to inspect and debug, not to start, edit or delete runs. Read-
 
 <br>
 
-Linux is the officially tested platform; macOS has a separate smoke workflow; native Windows is not in CI yet. Windows users should use WSL and follow the Linux instructions. Since the runtime is pure Python standard library, any environment with a POSIX shell is worth a try.
+Yes, since v0.4.0: download `Retrace.exe` from Releases and double-click it; Python is bundled and the interface is Chinese. Windows CI runs desktop tests, builds the executable and smoke-tests it. For CLI / cron scripting on Windows, use WSL and the Python package.
 
 </details>
 
@@ -335,7 +376,7 @@ Run directory layout:
 - **Questions or feature ideas**: open an [Issue](https://github.com/Pomelo8023/retrace/issues/new/choose) with a template. Please read [CONTRIBUTING.md](CONTRIBUTING.md) and [docs/non-goals.md](docs/non-goals.md) first.
 - **For bugs, attach the scene**: prefer the `report.html` from `retrace report <run-id>` (redact secrets first), or the relevant `run.json` / `meta.json`, plus version, OS and reproduction steps. Reports without context are hard to act on.
 - **Security vulnerabilities**: use [GitHub private vulnerability reporting](https://github.com/Pomelo8023/retrace/security/advisories/new); do not disclose details in a public issue. See [SECURITY.md](SECURITY.md) first.
-- **Contributing**: issues, doc fixes, tests and PRs are welcome; CI runs 31 unit tests and Ruff.
+- **Contributing**: issues, doc fixes, tests and PRs are welcome; CI runs the unit tests (including desktop tests), builds and smoke-tests the Windows executable, and runs Ruff.
 - **Stay up to date**: see [Releases](https://github.com/Pomelo8023/retrace/releases) and [CHANGELOG.md](CHANGELOG.md). If this tool helps you, a **Star** is appreciated.
 
 ---

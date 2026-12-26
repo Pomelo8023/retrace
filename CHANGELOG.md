@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.4.0
+
+小白也能直接用的中文桌面版：
+
+- 新增 `retrace desktop` 与 PyInstaller 入口 `retrace_desktop.py`：Windows 单文件 `Retrace.exe` 双击即用，自带运行环境，不需要安装 Python 或敲命令。
+- 新增中文桌面首页（`retrace/web/desktop.html`）：内置 3 次示例运行（通过 / 失败 / 重跑修复）、无需命令行的多步骤任务表单、打开已有项目、手机访问开关。
+- 新增手机访问：同一 Wi-Fi 下开启只读局域网查看器，自动显示并复制手机链接；默认关闭，开启后提示“拿到链接即可查看日志”的安全边界。
+- 桌面首页只监听 `127.0.0.1`，API 使用随机桌面令牌校验；任务执行与项目切换只在本地桌面控制页完成，Trace Viewer 仍保持只读。
+- Trace Viewer 与离线报告界面全面中文化：运行详情、步骤、执行命令、标准输出 / 标准错误、开始/结束时间、耗时、退出码、工作目录、输入与输出。
+- `pyproject.toml` 打包元数据补齐桌面页面与内置示例运行；`release.yml` 增加 Windows runner，自动构建并上传 `Retrace.exe` 到对应 Release。
+- 新增 `tests/test_desktop.py`，覆盖内置示例、中文首页、令牌校验、无命令行新建任务、手机访问开关和错误输入。
+
 ## 0.3.0
 
 从原型走向可开源分发的产品版本：
