@@ -30,3 +30,24 @@ jobs:
         run: ruff check .
       - name: Format check
         run: ruff format --check .
+
+  desktop-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install
+        run: python -m pip install -e . pyinstaller
+      - name: Desktop tests
+        run: python -m unittest tests.test_desktop -v
+      - name: Build Windows executable
+        run: python -m PyInstaller --noconfirm --clean --onefile --windowed --name Retrace --icon docs/images/logo.ico --add-data "retrace/web;retrace/web" --add-data "retrace/demo;retrace/demo" retrace_desktop.py
+      - name: Smoke test executable
+        shell: pwsh
+        run: |
+          $workspace = Join-Path $env:RUNNER_TEMP "retrace-smoke"
+          $process = Start-Process -FilePath "dist\Retrace.exe" -ArgumentList "--self-test", "--workspace", $workspace -Wait -PassThru
+          if ($process.ExitCode -ne 0) { throw "Retrace.exe self-test exited with $($process.ExitCode)" }
+          Get-Item "dist\Retrace.exe" | Select-Object Name, Length
