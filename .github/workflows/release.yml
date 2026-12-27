@@ -28,17 +28,28 @@ jobs:
       - name: Build Retrace.exe
         run: python -m PyInstaller --noconfirm --clean --onefile --windowed --name Retrace --icon docs/images/logo.ico --add-data "retrace/web;retrace/web" --add-data "retrace/demo;retrace/demo" retrace_desktop.py
 
-      - name: Smoke test executable
+      - name: Build retrace-cli.exe
+        run: python -m PyInstaller --noconfirm --clean --onefile --console --name retrace-cli --icon docs/images/logo.ico --add-data "retrace/web;retrace/web" --add-data "retrace/demo;retrace/demo" retrace_cli.py
+
+      - name: Smoke test executables
         shell: pwsh
         run: |
           $workspace = Join-Path $env:RUNNER_TEMP "retrace-release-smoke"
           $process = Start-Process -FilePath "dist\Retrace.exe" -ArgumentList "--self-test", "--workspace", $workspace -Wait -PassThru
           if ($process.ExitCode -ne 0) { throw "Retrace.exe self-test exited with $($process.ExitCode)" }
+          $expectedVersion = python -c "import tomllib; print(tomllib.load(open('pyproject.toml','rb'))['project']['version'])"
+          $cliVersion = (& "dist\retrace-cli.exe" --version | Out-String).Trim()
+          if ($LASTEXITCODE -ne 0 -or $cliVersion -ne "retrace $expectedVersion") { throw "retrace-cli.exe --version failed: $cliVersion" }
+          $mcpInput = '{"jsonrpc":"2.0","id":1,"method":"ping"}'
+          $mcpOutput = $mcpInput | & "dist\retrace-cli.exe" mcp --project .
+          if ($LASTEXITCODE -ne 0 -or ($mcpOutput | Out-String) -notmatch '"result"') { throw "retrace-cli.exe MCP ping failed: $mcpOutput" }
 
       - uses: actions/upload-artifact@v4
         with:
           name: Retrace-windows-exe
-          path: dist/Retrace.exe
+          path: |
+            dist/Retrace.exe
+            dist/retrace-cli.exe
           if-no-files-found: error
 
   release:
@@ -100,6 +111,7 @@ jobs:
           python -m zipfile -l dist/*.whl | grep -q "retrace/web/index.html"
           python -m zipfile -l dist/*.whl | grep -q "retrace/web/desktop.html"
           python -m zipfile -l dist/*.whl | grep -q "retrace/demo/retrace.json"
+          (cd dist && sha256sum Retrace.exe retrace-cli.exe retrace_local-* > SHA256SUMS.txt && cat SHA256SUMS.txt)
           ls -lh dist
 
       - name: Create GitHub Release
