@@ -165,8 +165,7 @@ python3 -m retrace search "hello" --project examples/hello --since 7d
 python3 -m retrace prune --project examples/hello --keep 20 --dry-run
 python3 -m retrace run examples/hello/retrace.json --label stage=first --tag team=core
 python3 -m retrace list --project examples/hello --label stage=first
-python3 -m retrace watch examples/hello/retrace.json --interval 2 --run-immediately
-python3 -m retrace completion bash > ~/.retrace-completion.bash
+source <(python3 -m retrace completion bash)   # 可选：当前 bash 会话临时启用补全
 python3 -m retrace ui --project examples/hello
 ```
 
@@ -179,6 +178,7 @@ python3 -m retrace desktop
 完整走一遍 `diff → rerun → report`：
 
 ```bash
+python3 -m retrace run examples/hello/retrace.json
 RUN_A=$(python3 -m retrace list --project examples/hello | awk 'NR==2 {print $1}')
 python3 -m retrace run examples/hello/retrace.json
 RUN_B=$(python3 -m retrace list --project examples/hello | awk 'NR==2 {print $1}')
@@ -201,7 +201,7 @@ retrace branch <run-id> --reason "调整参数后再试" --label stage=second
 retrace list --label stage=second
 retrace search "error" --label env=dev
 
-# 查看器 / 离线报告里点“对比”，或命令行语义对比
+# 查看器内点“对比”（离线报告不提供在线对比），或命令行语义对比
 retrace diff <left-run-id> <right-run-id>
 ```
 
@@ -210,13 +210,13 @@ retrace diff <left-run-id> <right-run-id>
 
 ### 日志脱敏
 
-内置规则在保存运行记录时自动处理常见密钥（GitHub token、AWS key、`sk-...`、`xox?-...`、`Bearer ...`、URL 中的 `user:pass@`、`password` / `token` / `secret` / `api_key` 等赋值）。需要额外规则时：
+内置规则在保存运行记录时自动处理常见密钥（GitHub token、AWS key、`sk-...`、`xox?-...`、`Bearer ...`、URL 中的 `user:pass@`、`password` / `token` / `secret` / `api_key` 等赋值）；日志里的 GBK 等非 UTF-8 字节会原样保留，不会在脱敏时被改写。需要额外规则时：
 
 ```bash
 retrace run retrace.json --redact "CUSTOM_[A-Z0-9]{16}"
 ```
 
-或在 `retrace.json` 顶层写 `"redact": ["CUSTOM_[A-Z0-9]{16}"]`。脱敏覆盖：命令、stdout/stderr 日志、错误信息、`run.json`、保存的 `manifest.json`。**边界**：脱敏发生在步骤执行结束之后（执行期间日志文件短暂保留原文），且重跑/分支使用已脱敏的保存版 manifest，因此命令本身含密钥时重跑得到的命令会是 `[REDACTED]`；它是防误提交/误分享的保险，不是密钥保险箱。
+或在 `retrace.json` 顶层写 `"redact": ["CUSTOM_[A-Z0-9]{16}"]`。脱敏覆盖：命令、stdout/stderr 日志、错误信息、`cwd`、输入输出路径、项目名、标签、分支原因、`run.json` 与保存的 `manifest.json`。**边界**：脱敏发生在步骤执行结束之后（执行期间日志文件短暂保留原文），且重跑/分支使用已脱敏的保存版 manifest，因此命令本身含密钥时重跑得到的命令会是 `[REDACTED]`；它是防误提交/误分享的保险，不是密钥保险箱。
 
 ### 监听文件自动重跑与 shell 补全
 
@@ -232,7 +232,7 @@ retrace completion fish > ~/.config/fish/completions/retrace.fish
 retrace completion powershell | Out-File -Append $PROFILE
 ```
 
-`watch` 默认忽略 `.git/`、`.retrace/`、`.venv/`、`node_modules/` 等目录；`--max-runs N` 适合脚本测试，按 Ctrl+C 退出。
+`watch` 默认忽略 `.git/`、`.retrace/`、`.venv/`、`node_modules/`、`build/`、`dist/` 等目录；尚不存在的已声明 `inputs` 也会被跟踪，文件创建后自动触发重跑。`--max-runs N` 适合脚本测试，按 Ctrl+C 退出。
 
 ### 给 AI 编程助手用：只读 MCP 服务
 
@@ -293,13 +293,13 @@ Windows 桌面版用户请使用控制台版 `retrace-cli.exe` 作为 `command`�
 
 前往 [GitHub Releases 最新版](https://github.com/Pomelo8023/retrace/releases/latest)，在 **Assets** 中下载：
 
-- `retrace_local-0.6.0-py3-none-any.whl` —— 安装包
-- `retrace_local-0.6.0.tar.gz` —— 源码包
+- `retrace_local-0.6.1-py3-none-any.whl` —— 安装包
+- `retrace_local-0.6.1.tar.gz` —— 源码包
 
 安装并验证：
 
 ```bash
-python3 -m pip install retrace_local-0.6.0-py3-none-any.whl
+python3 -m pip install retrace_local-0.6.1-py3-none-any.whl
 retrace --version
 retrace init ./demo
 retrace run ./demo/retrace.json
@@ -417,7 +417,7 @@ Make、just、Task 是任务运行器，擅长“把命令跑起来”；cron �
 
 <br>
 
-Retrace 不会自动脱敏。日志、命令和离线报告都可能包含原始输出；`env_allowlist` 只记录变量是否存在及其值 SHA-256，但低熵值仍可能被猜出，**不要把密钥放进去**。分享运行目录、手机链接或 `report.html` 之前请先人工检查；需要严格脱敏时，先在脚本里过滤输出。
+v0.6.0 起默认开启基础脱敏，会处理命令、stdout/stderr 日志、错误、`cwd`、输入输出路径、项目名、标签、分支原因、`run.json` 与保存的 `manifest.json` 中常见的 token / 密码模式；也可以用 `--redact` 或 manifest 的 `"redact"` 增加自定义规则。它不是沙箱也不是密钥保险箱：命令执行期间日志会短暂保留原文，非常见格式的密钥需要自己写正则，`env_allowlist` 只记录变量是否存在及其值 SHA-256（低熵值可能被猜出，**不要把密钥放进去**）。分享运行目录、手机链接或 `report.html` 前仍建议人工检查；需要严格脱敏时，先在脚本里过滤输出。
 
 </details>
 
@@ -505,7 +505,7 @@ Retrace 不会自动脱敏。日志、命令和离线报告都可能包含原始
 ## 免责声明
 
 - Retrace **不是沙箱**：命令以当前用户权限执行，请只在可信脚本上使用。桌面版会在你确认后执行你填写的命令。
-- 日志、命令、手机只读页面和离线报告可能包含原始输出与敏感信息，分享前请自行检查并脱敏。
+- 默认基础脱敏是尽力而为的保护；命令执行期间、未被规则覆盖的格式以及原始日志仍可能包含敏感信息，分享运行目录、手机只读链接或离线报告前请自行检查并脱敏。
 - `rerun` 是便捷重跑，不会恢复缺失输入、回滚文件或撤销外部副作用。
 - 手机访问仅面向同一可信局域网，用完请关闭。
 - 本项目以 MIT 许可按“现状”提供，不承诺 100% 跨机器复现，也不对因使用本工具造成的损失承担责任。

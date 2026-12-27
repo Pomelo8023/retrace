@@ -3,6 +3,8 @@ from __future__ import annotations
 import io
 import json
 import shlex
+import shutil
+import subprocess
 import sys
 import tempfile
 import threading
@@ -16,6 +18,7 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 from retrace.cli import main
+from retrace.completions import COMMAND_OPTIONS, COMMANDS
 from retrace.core import (
     RetraceError,
     branch_from,
@@ -331,6 +334,175 @@ class RetraceV06Tests(unittest.TestCase):
             self.assertEqual(code, 0)
             self.assertIn(marker, out.getvalue())
             self.assertIn("branch", out.getvalue())
+
+    def test_redaction_preserves_non_utf8_bytes(self) -> None:
+        code = (
+            r"import sys; sys.stdout.buffer.write("
+            r"b'GBK:\xc4\xe3\xba\xc3\xff\xfe token=supersecret123\n')"
+        )
+        manifest = self.write_manifest(
+            {"name": "bytes-demo", "steps": [{"id": "bytes", "run": py_command(code)}]}
+        )
+        run = run_manifest(manifest)
+        self.assertEqual(run["status"], "passed")
+        log = (
+            self.root
+            / ".retrace"
+            / "runs"
+            / run["run_id"]
+            / "steps"
+            / "00-bytes"
+            / "stdout.log"
+        )
+        data = log.read_bytes()
+        self.assertIn(b"GBK:\xc4\xe3\xba\xc3\xff\xfe", data)
+        self.assertNotIn(b"supersecret123", data)
+        self.assertIn(b"token=[REDACTED]", data)
+        self.assertFalse(log.with_name("stdout.log.redact.tmp").exists())
+
+    def test_redaction_covers_cwd_manifest_name_and_artifact_paths(self) -> None:
+        (self.root / "token=abcdef123456_dir").mkdir()
+        (self.root / "token=abcdef123456.txt").write_text("ok", encoding="utf-8")
+        manifest = self.write_manifest(
+            {
+                "name": "name token=abcdef123456",
+                "steps": [
+                    {
+                        "id": "s",
+                        "run": py_command("print('ok')"),
+                        "cwd": "token=abcdef123456_dir",
+                        "inputs": ["token=abcdef123456.txt"],
+                    }
+                ],
+            }
+        )
+        run = run_manifest(manifest)
+        self.assertEqual(run["status"], "passed")
+        self.assertNotIn("abcdef123456", json.dumps(run, ensure_ascii=False))
+        self.assertEqual(run["project"], "name token=[REDACTED]")
+        step = run["steps"][0]
+        self.assertEqual(step["cwd"], "token=[REDACTED]")
+        self.assertEqual(step["inputs"][0]["path"], "token=[REDACTED]")
+
+    def test_watch_tracks_missing_declared_input(self) -> None:
+        missing = self.root / "later.txt"
+        manifest = self.write_manifest(
+            {
+                "name": "watch-missing",
+                "steps": [
+                    {
+                        "id": "s",
+                        "run": py_command("print('ok')"),
+                        "inputs": ["later.txt"],
+                    }
+                ],
+            }
+        )
+        _, paths = watched_files(manifest)
+        self.assertIn(missing.resolve(), paths)
+        events = []
+
+        def create_input(_seconds: float) -> None:
+            missing.write_text("now exists", encoding="utf-8")
+
+        result = watch_manifest(
+            manifest,
+            interval=0.05,
+            max_polls=1,
+            sleep_fn=create_input,
+            on_run=lambda run, changed: events.append((run, changed)),
+        )
+        self.assertEqual(len(result), 1)
+        self.assertIn(str(missing.resolve()), events[0][1])
+
+    def test_shell_completion_scripts_are_valid_and_command_specific(self) -> None:
+        scripts = {}
+        for shell in ("bash", "zsh", "fish", "powershell"):
+            out = io.StringIO()
+            with redirect_stdout(out):
+                self.assertEqual(main(["completion", shell]), 0)
+            scripts[shell] = out.getvalue()
+        self.assertNotIn("{{", scripts["zsh"])
+        self.assertNotIn("}}", scripts["zsh"])
+        self.assertIn("_retrace() {", scripts["zsh"])
+        self.assertIn("compdef _retrace retrace", scripts["zsh"])
+        self.assertIn("watch) _arguments", scripts["zsh"])
+        self.assertIn("--max-runs[", scripts["zsh"])
+        self.assertIn("--from[", scripts["zsh"])
+
+        bash_watch = scripts["bash"].split("    watch)", 1)[1].split("      ;;", 1)[0]
+        self.assertIn("--max-runs", bash_watch)
+        self.assertNotIn("--dry-run", bash_watch)
+        self.assertIn(
+            "--dry-run", scripts["bash"].split("    run)", 1)[1].split("      ;;", 1)[0]
+        )
+        self.assertIn(
+            "'watch' = @('--path', '--interval', '--run-immediately', '--max-runs')",
+            scripts["powershell"],
+        )
+        self.assertIn(
+            "complete -c retrace -n '__fish_seen_subcommand_from watch' -l max-runs",
+            scripts["fish"],
+        )
+        for shell in sorted(COMMAND_OPTIONS):
+            self.assertIn(shell, COMMANDS)
+
+        for shell in ("bash", "zsh"):
+            executable = shutil.which(shell)
+            if not executable:
+                continue
+            script_path = self.root / f"completion.{shell}"
+            script_path.write_text(scripts[shell], encoding="utf-8")
+            result = subprocess.run(
+                [executable, "-n", str(script_path)],
+                capture_output=True,
+                text=True,
+                timeout=10,
+                check=False,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_dry_run_validates_flags_and_shows_timeout(self) -> None:
+        manifest = self.write_manifest(
+            {
+                "name": "dry-demo",
+                "steps": [
+                    {
+                        "id": "s",
+                        "run": py_command("print('should not run')"),
+                        "timeout_seconds": 5,
+                    }
+                ],
+            }
+        )
+        out = io.StringIO()
+        with redirect_stdout(out):
+            code = main(
+                [
+                    "run",
+                    str(manifest),
+                    "--dry-run",
+                    "--label",
+                    "stage=x",
+                    "--redact",
+                    r"SECRET-\d+",
+                ]
+            )
+        self.assertEqual(code, 0)
+        text = out.getvalue()
+        self.assertIn("timeout=5s", text)
+        self.assertIn("Labels: stage=x", text)
+        self.assertIn("no run record written", text)
+        self.assertEqual(list_runs(self.root), [])
+
+        with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+            self.assertEqual(
+                main(["run", str(manifest), "--dry-run", "--label", "bad key=x"]), 2
+            )
+        with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+            self.assertEqual(
+                main(["run", str(manifest), "--dry-run", "--redact", "["]), 2
+            )
 
     @contextmanager
     def server(self):

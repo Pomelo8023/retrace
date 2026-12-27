@@ -63,20 +63,26 @@ def watched_files(
             if not isinstance(item, str) or not item:
                 continue
             candidate = (root / item).resolve()
-            if candidate.is_file():
-                _add_file(candidate, root, files)
-            else:
+            if glob.has_magic(item):
                 for matched in glob.glob(str(root / item), recursive=True):
                     _add_path(Path(matched), root, files)
+            elif candidate.is_dir():
+                _add_path(candidate, root, files)
+            elif not _ignored(candidate, root):
+                # Track declared inputs even before they exist so creating a
+                # missing input triggers a rerun on a later poll.
+                files.add(candidate)
     for raw in extra_paths or []:
         candidate = Path(raw).expanduser()
         if not candidate.is_absolute():
             candidate = root / candidate
         if candidate.exists():
             _add_path(candidate, root, files)
-        else:
+        elif glob.has_magic(raw):
             for matched in glob.glob(str(candidate), recursive=True):
                 _add_path(Path(matched), root, files)
+        elif not _ignored(candidate, root):
+            files.add(candidate.resolve())
     return root, sorted(files)
 
 

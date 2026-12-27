@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.6.1
+
+稳定性与边界修复版本：
+
+- 修复 zsh 补全脚本输出字面量 `{{` / `}}` 导致语法错误的问题；补齐 bash / zsh / fish / PowerShell 的分命令选项补全，避免不同子命令之间串用参数。
+- 修复日志脱敏会损坏非 UTF-8 或二进制日志的问题：`redact_file` 改用 `surrogateescape` 保留原始字节，无匹配时不再重写文件；GBK 等输出与混合密钥文本都能安全处理。
+- 扩大脱敏覆盖：项目名、`manifest_path`、`cwd`、环境摘要、输入输出路径与 `missing_outputs` 一并脱敏，使 `run.json` / `meta.json` / 保存的 manifest 与文档承诺一致。
+- `watch` 现在会追踪尚不存在的已声明 `inputs` 与 `--path` 文件，创建后自动触发重跑。
+- 修复 `run --dry-run` 不显示 `timeout_seconds`、不校验 `--label` / `--redact` 的问题，并展示合并后的标签。
+- 修正 README：离线报告不提供在线对比、快速上手移除阻塞的 watch 示例、修正 bash 补全加载方式与首次 diff 示例的运行顺序。
+- 版本升级到 0.6.1；新增 5 个回归测试（非 UTF-8 脱敏、路径脱敏、缺失输入 watch、补全脚本有效性与分命令选项、dry-run 校验），全套 52 个测试通过；Ruff 检查与格式检查通过。
+
 ## 0.6.0
 
 把同类项目里成熟、但 Retrace 还缺的四项能力补齐，做成开箱即用的产品能力：

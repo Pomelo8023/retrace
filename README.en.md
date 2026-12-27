@@ -89,7 +89,7 @@ A Chinese-first desktop console, responsive record viewer and mobile read-only v
 | :--- | :--- |
 | **Beginner desktop app** | Double-click `Retrace.exe` for the Chinese console: bundled demo runs, a form to run multi-step tasks without a terminal, open an existing project folder, and one-click read-only mobile access. |
 | **Record & trace** | `retrace run` executes steps in order and stops on first failure; records command, duration, exit code, stdout/stderr, declared inputs/outputs and SHA-256 under `.retrace/runs/<run-id>/`. |
-| **Compare & rerun** | The viewer now has an in-page **对比** dialog for side-by-side run comparison; `retrace diff` compares two runs semantically; `retrace rerun --from` resumes from a chosen step; `retrace export` zips a run. |
+| **Compare & rerun** | The viewer has an in-page **Compare** dialog for side-by-side run comparison (online viewer only; the offline report omits it); `retrace diff` compares two runs semantically; `retrace rerun --from` resumes from a chosen step; `retrace export` zips a run. |
 | **Labels & branches** | `retrace run --label KEY=VALUE` tags runs; `retrace branch <run-id> --reason "..."` forks a new run with inherited labels plus `parent_run_id` / `branch_reason`; `retrace list/search --label` filters; `diff` reports `label_changes`. |
 | **Log redaction** | Common secret shapes (GitHub/AWS/Slack/OpenAI-style tokens, `Bearer`, URL credentials and `password=` / `token=` / `secret=` assignments) are replaced with `[REDACTED]`; add custom regexes via `--redact` or manifest `"redact"`. Commands, stdout/stderr, errors, `run.json` and the saved `manifest.json` are scrubbed. |
 | **Watch & completion** | `retrace watch retrace.json` polls the manifest, declared step `inputs` and `--path` files and reruns on change; `retrace completion bash\|zsh\|fish\|powershell` prints shell completions. |
@@ -157,8 +157,7 @@ python3 -m retrace search "hello" --project examples/hello --since 7d
 python3 -m retrace prune --project examples/hello --keep 20 --dry-run
 python3 -m retrace run examples/hello/retrace.json --label stage=first --tag team=core
 python3 -m retrace list --project examples/hello --label stage=first
-python3 -m retrace watch examples/hello/retrace.json --interval 2 --run-immediately
-python3 -m retrace completion bash > ~/.retrace-completion.bash
+source <(python3 -m retrace completion bash)   # optional: enable bash completion in this shell
 python3 -m retrace ui --project examples/hello
 ```
 
@@ -182,6 +181,7 @@ The local read-only Trace Viewer opens at `http://127.0.0.1:8765/` by default.
 A full `diff → rerun → report` pass:
 
 ```bash
+python3 -m retrace run examples/hello/retrace.json
 RUN_A=$(python3 -m retrace list --project examples/hello | awk 'NR==2 {print $1}')
 python3 -m retrace run examples/hello/retrace.json
 RUN_B=$(python3 -m retrace list --project examples/hello | awk 'NR==2 {print $1}')
@@ -208,7 +208,7 @@ Manifest-level labels are supported via top-level `"labels": {"env": "dev"}`. Br
 retrace run retrace.json --redact "CUSTOM_[A-Z0-9]{16}"
 ```
 
-Or put `"redact": ["CUSTOM_[A-Z0-9]{16}"]` at the top level of `retrace.json`. Redaction applies to commands, stdout/stderr logs, errors, `run.json` and the saved manifest copy. **Boundary**: scrubbing happens after a step exits (the log file is briefly raw while the command runs), and rerun/branch reuse the scrubbed saved manifest, so rerunning a command that embedded a secret will see `[REDACTED]` there. Treat this as protection against accidental commits/shares, not a secrets vault.
+Or put `"redact": ["CUSTOM_[A-Z0-9]{16}"]` at the top level of `retrace.json`. Redaction applies to commands, stdout/stderr logs, errors, `cwd`, input/output paths, project name, labels, branch reason, `run.json` and the saved manifest copy; non-UTF-8 log bytes (such as GBK output) are preserved untouched. **Boundary**: scrubbing happens after a step exits (the log file is briefly raw while the command runs), and rerun/branch reuse the scrubbed saved manifest, so rerunning a command that embedded a secret will see `[REDACTED]` there. Treat this as protection against accidental commits/shares, not a secrets vault.
 
 ### Watch and shell completion
 
@@ -221,7 +221,7 @@ retrace completion fish > ~/.config/fish/completions/retrace.fish
 retrace completion powershell | Out-File -Append $PROFILE
 ```
 
-`watch` ignores `.git/`, `.retrace/`, `.venv/`, `node_modules/` and similar folders; `--max-runs N` is handy for scripted runs, Ctrl+C exits.
+`watch` ignores `.git/`, `.retrace/`, `.venv/`, `node_modules/`, `build/`, `dist/` and similar folders; declared `inputs` that do not exist yet are tracked too and trigger a rerun once created. `--max-runs N` is handy for scripted runs, Ctrl+C exits.
 
 Minimal `retrace.json`:
 
@@ -262,13 +262,13 @@ Open the [latest GitHub Release](https://github.com/Pomelo8023/retrace/releases/
 
 Open the [latest GitHub Release](https://github.com/Pomelo8023/retrace/releases/latest) and grab:
 
-- `retrace_local-0.6.0-py3-none-any.whl` — installable wheel
-- `retrace_local-0.6.0.tar.gz` — source archive
+- `retrace_local-0.6.1-py3-none-any.whl` — installable wheel
+- `retrace_local-0.6.1.tar.gz` — source archive
 
 Install and verify:
 
 ```bash
-python3 -m pip install retrace_local-0.6.0-py3-none-any.whl
+python3 -m pip install retrace_local-0.6.1-py3-none-any.whl
 retrace --version
 retrace init ./demo
 retrace run ./demo/retrace.json
@@ -345,7 +345,7 @@ Yes: `retrace rerun <run-id> --from <step-id-or-1-based-number>` reuses the save
 
 <br>
 
-Since v0.6.0 Retrace ships built-in redaction for common token/password patterns, plus custom rules via `--redact` or manifest `"redact"`. It runs after each step exits and covers commands, stdout/stderr, errors, `run.json` and the saved manifest, but it is not a sandbox or a secrets vault — logs are briefly raw while the command runs, and unusual secret formats need your own regex. `env_allowlist` records only presence and SHA-256 of values (low-entropy values can be guessed) — **never put secrets there**. Review run directories and `report.html` before sharing.
+Since v0.6.0 Retrace ships built-in redaction for common token/password patterns, plus custom rules via `--redact` or manifest `"redact"`. It runs after each step exits and covers commands, stdout/stderr, errors, `cwd`, input/output paths, project name, labels, branch reason, `run.json` and the saved manifest, preserving non-UTF-8 log bytes (e.g. GBK) untouched; it is not a sandbox or a secrets vault — logs are briefly raw while the command runs, and unusual secret formats need your own regex. `env_allowlist` records only presence and SHA-256 of values (low-entropy values can be guessed) — **never put secrets there**. Review run directories and `report.html` before sharing.
 
 </details>
 
@@ -442,7 +442,7 @@ Run directory layout:
 ## Disclaimer
 
 - Retrace is **not a sandbox**: commands run with your user's permissions; use it only with trusted scripts.
-- Logs, commands and offline reports may contain raw output and sensitive data; review and redact before sharing.
+- Default redaction is best-effort; raw logs while a command runs, uncovered secret formats and original logs may still contain sensitive data — review run directories, LAN links and `report.html` before sharing.
 - `rerun` is a convenience rerun; it does not restore missing inputs, roll back files or undo external side effects.
 - Provided under the MIT License "as is", without a guarantee of 100% cross-machine reproducibility or liability for damages.
 

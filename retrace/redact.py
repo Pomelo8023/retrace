@@ -70,18 +70,31 @@ def redact_text(text: str, rules: list[_RawRule] | None = None) -> str:
 
 
 def redact_file(path: Path, rules: list[_RawRule] | None = None) -> None:
-    """Redact a UTF-8 text log in place, preserving line structure."""
+    """Redact a text log in place, preserving line endings and raw bytes.
+
+    ``surrogateescape`` keeps non-UTF-8 bytes (GBK output, binary logs) intact
+    while still allowing ASCII/Unicode regex rules to match valid text. Files
+    with no matches are left untouched.
+    """
     active = rules if rules is not None else build_rules()
     if not path.is_file():
         return
+    try:
+        with path.open(
+            "r", encoding="utf-8", errors="surrogateescape", newline=""
+        ) as source:
+            original = source.read()
+    except OSError as exc:
+        raise RetraceError(f"cannot read {path.name}: {exc}") from exc
+    cleaned = redact_text(original, active)
+    if cleaned == original:
+        return
     temp = path.with_name(path.name + ".redact.tmp")
     try:
-        with (
-            path.open("r", encoding="utf-8", errors="replace", newline="") as source,
-            temp.open("w", encoding="utf-8", newline="") as target,
-        ):
-            for line in source:
-                target.write(redact_text(line, active))
+        with temp.open(
+            "w", encoding="utf-8", errors="surrogateescape", newline=""
+        ) as target:
+            target.write(cleaned)
         os.replace(temp, path)
     except OSError as exc:
         try:

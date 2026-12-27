@@ -27,6 +27,7 @@ from .core import (
     run_manifest,
     run_summary,
 )
+from .redact import build_rules
 from .report import render_report
 from .search import search_runs
 from .ui_server import serve_ui
@@ -227,6 +228,8 @@ def cmd_run(args: argparse.Namespace) -> int:
     if args.dry_run:
         try:
             project_root, manifest = load_manifest(manifest_path)
+            labels = _parse_label_args(args.labels)
+            build_rules(list(manifest.get("redact") or []) + list(args.redact or []))
         except RetraceError as exc:
             print(f"error: {exc}", file=sys.stderr)
             return 2
@@ -236,6 +239,22 @@ def cmd_run(args: argparse.Namespace) -> int:
             "no commands executed and no run record written."
         )
         print(f"Project: {project_root}")
+        merged_labels = {
+            **(
+                manifest.get("labels")
+                if isinstance(manifest.get("labels"), dict)
+                else {}
+            ),
+            **labels,
+        }
+        if merged_labels:
+            print(
+                "Labels: "
+                + ", ".join(
+                    f"{key}={value}"
+                    for key, value in normalize_labels(merged_labels).items()
+                )
+            )
         for index, step in enumerate(steps, start=1):
             print(
                 f"  [{index}/{len(steps)}] {step.get('id', '?')}: {step.get('run', '-')}"
@@ -243,8 +262,8 @@ def cmd_run(args: argparse.Namespace) -> int:
             details = []
             if step.get("cwd"):
                 details.append(f"cwd={step['cwd']}")
-            if step.get("timeout"):
-                details.append(f"timeout={step['timeout']}s")
+            if step.get("timeout_seconds") is not None:
+                details.append(f"timeout={step['timeout_seconds']}s")
             if step.get("inputs"):
                 details.append("inputs=" + ", ".join(str(x) for x in step["inputs"]))
             if step.get("outputs"):

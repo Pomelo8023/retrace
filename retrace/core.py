@@ -24,7 +24,7 @@ from pathlib import Path
 from typing import Any
 
 SCHEMA_VERSION = 1
-RETRACE_VERSION = "0.6.0"
+RETRACE_VERSION = "0.6.1"
 STATE_DIR = ".retrace"
 RUNS_DIR = "runs"
 RUN_FILE = "run.json"
@@ -419,6 +419,7 @@ def run_manifest(
         build_rules,
         redact_file,
         redact_manifest_file,
+        redact_structure,
         redact_text,
     )
 
@@ -465,12 +466,14 @@ def run_manifest(
         "run_id": run_id,
         "retrace_version": RETRACE_VERSION,
         "project": redact_text(manifest["name"], rules),
-        "manifest_path": manifest_path.name,
+        "manifest_path": redact_text(manifest_path.name, rules),
         "started_at": utc_now(),
         "ended_at": None,
         "status": "running",
         "failed_step": None,
-        "environment": environment_summary(project_root, manifest),
+        "environment": redact_structure(
+            environment_summary(project_root, manifest), rules
+        ),
         "steps": [],
     }
     if stored_labels:
@@ -555,7 +558,7 @@ def run_manifest(
             "id": step_id,
             "index": index,
             "command": redact_text(step["run"], rules),
-            "cwd": step.get("cwd", "."),
+            "cwd": redact_text(str(step.get("cwd", ".")), rules),
             "started_at": started_at,
             "ended_at": utc_now(),
             "duration_ms": duration_ms,
@@ -564,9 +567,11 @@ def run_manifest(
             "error": error,
             "stdout_path": stdout_path.relative_to(run_dir).as_posix(),
             "stderr_path": stderr_path.relative_to(run_dir).as_posix(),
-            "inputs": input_records,
-            "outputs": output_records,
-            "missing_outputs": missing_outputs,
+            "inputs": redact_structure(input_records, rules),
+            "outputs": redact_structure(output_records, rules),
+            "missing_outputs": [
+                redact_text(str(item), rules) for item in missing_outputs
+            ],
         }
         write_json(step_dir / "meta.json", step_record)
         run["steps"].append(step_record)

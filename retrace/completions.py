@@ -7,108 +7,258 @@ COMMANDS = (
     "diff rerun report completion"
 )
 
-BASH = f"""# bash completion for retrace
-_retrace() {{
-  local cur prev words cword
-  _init_completion || return
-  local commands="{COMMANDS}"
-  if [[ ${{cword}} -eq 1 ]]; then
-    COMPREPLY=( $(compgen -W "$commands --version --help" -- "$cur") )
-    return
-  fi
-  case "${{words[1]}}" in
-    run|branch|watch)
-      COMPREPLY=( $(compgen -W "--project --label --tag --reason --redact --dry-run --path --interval --run-immediately --no-open" -- "$cur") )
-      ;;
-    init|list|search|prune|show|export|diff|rerun|report|mcp|desktop)
-      COMPREPLY=( $(compgen -W "--project --status --since --limit --json --dry-run --keep --help" -- "$cur") )
-      ;;
-    completion)
-      COMPREPLY=( $(compgen -W "bash zsh fish powershell" -- "$cur") )
-      ;;
-  esac
-}}
-complete -F _retrace retrace
-"""
+SHELLS = ("bash", "zsh", "fish", "powershell")
 
-ZSH = """#compdef retrace
-_retrace() {{
-  local -a commands
-  commands=(
-    'init:create a starter retrace.json'
-    'run:run a manifest and record a trace'
-    'list:list recorded runs'
-    'search:search runs, commands and logs'
-    'prune:remove old recorded runs'
-    'mcp:serve read-only MCP tools over stdio'
-    'branch:start a new attempt based on a recorded run'
-    'watch:rerun when watched files change'
-    'show:show one recorded run'
-    'export:zip one run directory'
-    'ui:start the read-only trace viewer'
-    'desktop:open the Chinese desktop console'
-    'diff:compare two recorded runs'
-    'rerun:rerun from a recorded step'
-    'report:write a single-file offline report'
-    'completion:print shell completion script'
-  )
-  _arguments -C '1:command:->cmds' '*::arg:->args'
-  case $state in
-    cmds) _describe 'command' commands ;;
-    args)
-      case $words[1] in
-        completion) _values 'shell' bash zsh fish powershell ;;
-        run|branch|watch) _arguments '--project[project directory]:path:_files -/' '--label[run label]:label:' '--reason[branch reason]:reason:' '--redact[redact regex]:regex:' '--dry-run[print plan only]' '--path[extra watch path]:path:_files' '--interval[poll seconds]:seconds:' '--run-immediately[run once at start]' ;;
-        list|search|prune|show|export|diff|rerun|report|mcp|desktop) _arguments '--project[project directory]:path:_files -/' '--status[filter by status]:status:(passed failed running)' '--limit[maximum results]:number:' '--json[print JSON]' '--dry-run[do not modify files]' '--keep[number of runs to keep]:number:' ;;
-      esac ;;
-  esac
-}}
-compdef _retrace retrace
-"""
+# Keep this table in sync with retrace/cli.py build_parser().
+COMMAND_OPTIONS: dict[str, tuple[str, ...]] = {
+    "init": (),
+    "run": ("--dry-run", "--label", "--tag", "--redact"),
+    "list": ("--project", "--status", "--limit", "--label", "--json"),
+    "search": (
+        "--project",
+        "--status",
+        "--since",
+        "--label",
+        "--limit",
+        "--context",
+        "--json",
+    ),
+    "prune": ("--project", "--keep", "--dry-run", "--json"),
+    "mcp": ("--project",),
+    "show": ("--project", "--json"),
+    "export": ("--project", "-o", "--output"),
+    "ui": ("--project", "--host", "--port", "--no-open", "--verbose"),
+    "desktop": ("--workspace", "--port", "--no-open", "--self-test"),
+    "diff": ("--project", "--json"),
+    "rerun": (
+        "--project",
+        "--from",
+        "--reason",
+        "--label",
+        "--tag",
+        "--redact",
+    ),
+    "branch": ("--project", "--reason", "--label", "--tag", "--redact"),
+    "watch": ("--path", "--interval", "--run-immediately", "--max-runs"),
+    "report": ("--project", "-o", "--output"),
+    "completion": (),
+}
 
-FISH = f"""# fish completion for retrace
-complete -c retrace -f
-for cmd in (string split ' ' '{COMMANDS}')
-    complete -c retrace -n '__fish_use_subcommand' -a $cmd
-end
-complete -c retrace -n '__fish_seen_subcommand_from completion' -a 'bash zsh fish powershell'
-complete -c retrace -n '__fish_seen_subcommand_from run branch watch list search prune show export diff rerun report mcp desktop' -l project -d 'Project directory' -r -a '(__fish_complete_directories)'
-complete -c retrace -n '__fish_seen_subcommand_from run branch rerun' -l label -d 'Run label key=value' -r
-complete -c retrace -n '__fish_seen_subcommand_from run branch rerun' -l reason -d 'Reason for this attempt' -r
-complete -c retrace -n '__fish_seen_subcommand_from run branch rerun' -l redact -d 'Custom redact regex' -r
-complete -c retrace -n '__fish_seen_subcommand_from watch' -l path -d 'Extra file or directory to watch' -r -a '(__fish_complete_path)'
-complete -c retrace -n '__fish_seen_subcommand_from watch' -l interval -d 'Polling interval seconds' -r
-complete -c retrace -n '__fish_seen_subcommand_from run' -l dry-run -d 'Print plan without executing'
-complete -c retrace -n '__fish_seen_subcommand_from list search' -l status -d 'Filter by status' -r -a 'passed failed running'
-complete -c retrace -n '__fish_seen_subcommand_from list search' -l json -d 'Print JSON'
-complete -c retrace -n '__fish_seen_subcommand_from search' -l since -d 'Since 30m/24h/7d or date' -r
-complete -c retrace -n '__fish_seen_subcommand_from prune' -l keep -d 'Number of newest runs to keep' -r
-"""
+ZSH_DESCRIPTIONS = {
+    "init": "create a starter retrace.json",
+    "run": "run a manifest and record a trace",
+    "list": "list recorded runs",
+    "search": "search runs, commands and logs",
+    "prune": "remove old recorded runs",
+    "mcp": "serve read-only MCP tools over stdio",
+    "branch": "start a new attempt based on a recorded run",
+    "watch": "rerun when watched files change",
+    "show": "show one recorded run",
+    "export": "zip one run directory",
+    "ui": "start the read-only trace viewer",
+    "desktop": "open the Chinese desktop console",
+    "diff": "compare two recorded runs",
+    "rerun": "rerun from a recorded step",
+    "report": "write a single-file offline report",
+    "completion": "print shell completion script",
+}
 
-POWERSHELL = f"""# PowerShell completion for retrace
-Register-ArgumentCompleter -Native -CommandName retrace -ScriptBlock {{
-    param($wordToComplete, $commandAst, $cursorPosition)
-    $commands = '{COMMANDS}'.Split(' ')
-    $tokens = $commandAst.CommandElements | ForEach-Object {{ $_.ToString() }}
-    if ($tokens.Count -le 2) {{
-        $commands + '--version', '--help' | Where-Object {{ $_ -like "$wordToComplete*" }} | ForEach-Object {{
-            [System.Management.Automation.CompletionResult]::new($_, $_, 'ParameterValue', $_)
-        }}
-        return
-    }}
-    $options = '--project', '--label', '--tag', '--reason', '--redact', '--dry-run', '--status', '--since', '--limit', '--json', '--keep', '--interval', '--path', '--run-immediately', '--help'
-    if ($tokens[1] -eq 'completion') {{ $options = 'bash', 'zsh', 'fish', 'powershell' }}
-    $options | Where-Object {{ $_ -like "$wordToComplete*" }} | ForEach-Object {{
-        [System.Management.Automation.CompletionResult]::new($_, $_, 'ParameterValue', $_)
-    }}
-}}
-"""
+ZSH_OPTION_SPECS = {
+    "--project": "--project[project directory]:path:_files -/",
+    "--status": "--status[filter by status]:status:(passed failed running)",
+    "--since": "--since[newer than 30m/24h/7d or ISO date]:date:",
+    "--limit": "--limit[maximum results]:number:",
+    "--context": "--context[match context characters]:number:",
+    "--json": "--json[print JSON]",
+    "--label": "--label[run label]:label:",
+    "--tag": "--tag[alias for --label]:label:",
+    "--redact": "--redact[redact regex]:regex:",
+    "--keep": "--keep[runs to keep]:number:",
+    "--dry-run": "--dry-run[do not execute or write a run]",
+    "-o": "-o[output path]:path:_files",
+    "--output": "--output[output path]:path:_files",
+    "--host": "--host[bind address]:host:",
+    "--port": "--port[bind port]:port:",
+    "--no-open": "--no-open[do not open browser]",
+    "--verbose": "--verbose[print request logs]",
+    "--workspace": "--workspace[workspace folder]:path:_files -/",
+    "--self-test": "--self-test[verify local services then exit]",
+    "--reason": "--reason[reason for this attempt]:reason:",
+    "--from": "--from[step id or 1-based number]:step:",
+    "--path": "--path[extra watch path]:path:_files",
+    "--interval": "--interval[poll seconds]:seconds:",
+    "--run-immediately": "--run-immediately[run once at start]",
+    "--max-runs": "--max-runs[exit after N runs]:number:",
+}
+
+FISH_OPTION_SPECS = {
+    "--project": "-d 'Project directory' -r -a '(__fish_complete_directories)'",
+    "--status": "-d 'Filter by status' -r -a 'passed failed running'",
+    "--since": "-d 'Since 30m/24h/7d or ISO date' -r",
+    "--limit": "-d 'Maximum results' -r",
+    "--context": "-d 'Match context characters' -r",
+    "--json": "-d 'Print JSON'",
+    "--label": "-d 'Run label key=value' -r",
+    "--tag": "-d 'Alias for --label' -r",
+    "--redact": "-d 'Custom redact regex' -r",
+    "--keep": "-d 'Number of newest runs to keep' -r",
+    "--dry-run": "-d 'Do not execute or write a run'",
+    "-o": "-d 'Output path' -r -a '(__fish_complete_path)'",
+    "--output": "-d 'Output path' -r -a '(__fish_complete_path)'",
+    "--host": "-d 'Bind address' -r",
+    "--port": "-d 'Bind port' -r",
+    "--no-open": "-d 'Do not open browser'",
+    "--verbose": "-d 'Print request logs'",
+    "--workspace": "-d 'Workspace folder' -r -a '(__fish_complete_directories)'",
+    "--self-test": "-d 'Verify local services then exit'",
+    "--reason": "-d 'Reason for this attempt' -r",
+    "--from": "-d 'Step id or 1-based number' -r",
+    "--path": "-d 'Extra file or directory to watch' -r -a '(__fish_complete_path)'",
+    "--interval": "-d 'Polling interval seconds' -r",
+    "--run-immediately": "-d 'Run once at start'",
+    "--max-runs": "-d 'Exit after N runs' -r",
+}
+
+
+def _bash_script() -> str:
+    lines = [
+        "# bash completion for retrace",
+        "_retrace() {",
+        "  local cur prev words cword",
+        "  if declare -F _init_completion >/dev/null 2>&1; then",
+        "    _init_completion || return",
+        "  else",
+        '    cur="${COMP_WORDS[COMP_CWORD]}"',
+        "    cword=$COMP_CWORD",
+        '    words=("${COMP_WORDS[@]}")',
+        "  fi",
+        f'  local commands="{COMMANDS}"',
+        "  if [[ ${cword} -eq 1 ]]; then",
+        '    COMPREPLY=( $(compgen -W "$commands --version --help" -- "$cur") )',
+        "    return",
+        "  fi",
+        '  case "${words[1]}" in',
+        "    completion)",
+        '      COMPREPLY=( $(compgen -W "bash zsh fish powershell --help" -- "$cur") )',
+        "      ;;",
+    ]
+    for command, options in COMMAND_OPTIONS.items():
+        words = " ".join((*options, "--help"))
+        lines.extend(
+            [
+                f"    {command})",
+                f'      COMPREPLY=( $(compgen -W "{words}" -- "$cur") )',
+                "      ;;",
+            ]
+        )
+    lines.extend(["  esac", "}", "complete -F _retrace retrace", ""])
+    return "\n".join(lines)
+
+
+def _zsh_script() -> str:
+    descriptions = "\n".join(
+        f"    '{command}:{ZSH_DESCRIPTIONS[command]}'" for command in COMMANDS.split()
+    )
+    cases = []
+    for command in COMMANDS.split():
+        if command == "completion":
+            cases.append(
+                "        completion) _values 'shell' bash zsh fish powershell ;;"
+            )
+            continue
+        options = COMMAND_OPTIONS[command]
+        args = " ".join(f"'{ZSH_OPTION_SPECS[option]}'" for option in options)
+        suffix = " " + args if args else ""
+        cases.append(f"        {command}) _arguments{suffix} ;;")
+    case_block = "\n".join(cases)
+    return (
+        "#compdef retrace\n"
+        "_retrace() {\n"
+        "  local -a commands\n"
+        "  commands=(\n"
+        f"{descriptions}\n"
+        "  )\n"
+        "  _arguments -C '1:command:->cmds' '*::arg:->args'\n"
+        "  case $state in\n"
+        "    cmds) _describe 'command' commands ;;\n"
+        "    args)\n"
+        "      case $words[1] in\n"
+        f"{case_block}\n"
+        "      esac ;;\n"
+        "  esac\n"
+        "}\n"
+        "compdef _retrace retrace\n"
+    )
+
+
+def _fish_script() -> str:
+    lines = [
+        "# fish completion for retrace",
+        "complete -c retrace -f",
+        f"for cmd in (string split ' ' '{COMMANDS}')",
+        "    complete -c retrace -n '__fish_use_subcommand' -a $cmd",
+        "end",
+        "complete -c retrace -n '__fish_seen_subcommand_from completion' -a 'bash zsh fish powershell'",
+    ]
+    for command, options in COMMAND_OPTIONS.items():
+        for option in options:
+            name = option.lstrip("-")
+            flag = f"-l {name}" if option.startswith("--") else f"-s {name}"
+            spec = FISH_OPTION_SPECS[option]
+            lines.append(
+                f"complete -c retrace -n '__fish_seen_subcommand_from {command}' {flag} {spec}"
+            )
+    lines.append("")
+    return "\n".join(lines)
+
+
+def _powershell_options() -> str:
+    lines = []
+    for command in COMMANDS.split():
+        options = COMMAND_OPTIONS[command]
+        quoted = ", ".join(f"'{option}'" for option in options)
+        lines.append(f"    '{command}' = @({quoted})")
+    return "\n".join(lines)
+
+
+def _powershell_script() -> str:
+    return (
+        "# PowerShell completion for retrace\n"
+        "Register-ArgumentCompleter -Native -CommandName retrace -ScriptBlock {\n"
+        "    param($wordToComplete, $commandAst, $cursorPosition)\n"
+        f"    $commands = '{COMMANDS}'.Split(' ')\n"
+        "    $tokens = $commandAst.CommandElements | ForEach-Object { $_.ToString() }\n"
+        "    if ($tokens.Count -le 2) {\n"
+        "        $commands + '--version', '--help' | Where-Object { $_ -like \"$wordToComplete*\" } | ForEach-Object {\n"
+        "            [System.Management.Automation.CompletionResult]::new($_, $_, 'ParameterValue', $_)\n"
+        "        }\n"
+        "        return\n"
+        "    }\n"
+        "    $subcommand = $tokens[1]\n"
+        "    if ($subcommand -eq 'completion') {\n"
+        "        $options = 'bash', 'zsh', 'fish', 'powershell'\n"
+        "    } else {\n"
+        "        $optionsByCommand = @{\n"
+        f"{_powershell_options()}\n"
+        "        }\n"
+        "        $options = if ($optionsByCommand.ContainsKey($subcommand)) {\n"
+        "            $optionsByCommand[$subcommand] + '--help'\n"
+        "        } else {\n"
+        "            @('--help')\n"
+        "        }\n"
+        "    }\n"
+        '    $options | Where-Object { $_ -like "$wordToComplete*" } | ForEach-Object {\n'
+        "        [System.Management.Automation.CompletionResult]::new($_, $_, 'ParameterValue', $_)\n"
+        "    }\n"
+        "}\n"
+    )
+
 
 SCRIPTS = {
-    "bash": BASH,
-    "zsh": ZSH,
-    "fish": FISH,
-    "powershell": POWERSHELL,
+    "bash": _bash_script(),
+    "zsh": _zsh_script(),
+    "fish": _fish_script(),
+    "powershell": _powershell_script(),
 }
 
 
@@ -118,4 +268,4 @@ def completion_script(shell: str) -> str:
     return SCRIPTS[shell]
 
 
-__all__ = ["COMMANDS", "SCRIPTS", "completion_script"]
+__all__ = ["COMMANDS", "COMMAND_OPTIONS", "SCRIPTS", "SHELLS", "completion_script"]
