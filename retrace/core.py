@@ -24,7 +24,7 @@ from pathlib import Path
 from typing import Any
 
 SCHEMA_VERSION = 1
-RETRACE_VERSION = "0.4.0"
+RETRACE_VERSION = "0.5.0"
 STATE_DIR = ".retrace"
 RUNS_DIR = "runs"
 RUN_FILE = "run.json"
@@ -333,6 +333,21 @@ def _run_command(
         return None, f"failed to start command: {exc}"
 
 
+def ensure_state_gitignore(project_root: Path | str) -> None:
+    """Keep local run logs out of Git by default; best effort and never overwrites."""
+    state_dir = Path(project_root) / STATE_DIR
+    try:
+        state_dir.mkdir(parents=True, exist_ok=True)
+        ignore = state_dir / ".gitignore"
+        if not ignore.exists():
+            ignore.write_text(
+                "# Retrace run logs can contain sensitive output; keep them local.\n*\n!.gitignore\n",
+                encoding="utf-8",
+            )
+    except OSError:
+        pass
+
+
 def run_manifest(
     manifest_path: Path | str,
     *,
@@ -363,6 +378,7 @@ def run_manifest(
     if start_at >= len(manifest["steps"]):
         raise RetraceError(f"start step index out of range: {start_at}")
 
+    ensure_state_gitignore(project_root)
     runs_root = project_root / STATE_DIR / RUNS_DIR
     try:
         runs_root.mkdir(parents=True, exist_ok=True)
@@ -928,7 +944,38 @@ def init_project(directory: Path | str = ".") -> Path:
         )
     except OSError as exc:
         raise RetraceError(f"cannot initialize project at {root}: {exc}") from exc
+    ensure_state_gitignore(root)
     return manifest_path
+
+
+def prune_runs(
+    project_root: Path | str, *, keep: int = 20, dry_run: bool = False
+) -> dict[str, Any]:
+    """Delete all but the newest ``keep`` recorded runs for a project."""
+    if not isinstance(keep, int) or isinstance(keep, bool) or keep < 0:
+        raise RetraceError("keep must be a non-negative integer")
+    root = Path(project_root).expanduser().resolve()
+    if not root.is_dir():
+        raise RetraceError(f"project directory not found: {root}")
+    runs_root_path = runs_root(root)
+    if not runs_root_path.is_dir():
+        return {"dry_run": dry_run, "kept": [], "removed": []}
+    runs = list_runs(root)
+    kept = [str(run["run_id"]) for run in runs[:keep]]
+    to_remove = [str(run["run_id"]) for run in runs[keep:]]
+    root_resolved = runs_root_path.resolve()
+    removed: list[str] = []
+    for run_id in to_remove:
+        target = (root_resolved / run_id).resolve()
+        if target.parent != root_resolved:
+            continue
+        try:
+            if not dry_run:
+                shutil.rmtree(target)
+        except OSError as exc:
+            raise RetraceError(f"cannot remove run {run_id}: {exc}") from exc
+        removed.append(run_id)
+    return {"dry_run": dry_run, "kept": kept, "removed": removed}
 
 
 def run_directory(project_root: Path | str, run: dict[str, Any]) -> Path:
@@ -939,12 +986,14 @@ __all__ = [
     "RETRACE_VERSION",
     "RetraceError",
     "diff_runs",
+    "ensure_state_gitignore",
     "environment_summary",
     "export_run",
     "init_project",
     "list_runs",
     "load_manifest",
     "load_run",
+    "prune_runs",
     "rerun_from",
     "run_directory",
     "run_manifest",

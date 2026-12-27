@@ -133,13 +133,15 @@
 | **小白桌面版** | 双击 `Retrace.exe` 打开中文控制台；内置 3 次示例运行；不用命令行就能填写多步骤任务并运行；可打开已有项目文件夹；一键开启手机只读访问。 |
 | **记录与追溯** | `retrace run` 按顺序执行步骤，失败即停；记录命令、耗时、退出码、stdout/stderr、声明的输入输出与 SHA-256，状态保存在 `.retrace/runs/<run-id>/`。 |
 | **对比与重跑** | `retrace diff` 语义比较两次运行；`retrace rerun --from` 从指定步骤继续重跑，并记录重跑来源；`retrace export` 把整次运行打包成 zip。 |
+| **搜索与整理** | `retrace search` 在运行 ID、命令、stdout、stderr 里全文搜索（可按状态 / 时间过滤、输出 JSON）；`retrace list --status/--limit/--json` 快速筛选；`retrace prune --keep N` 清理旧运行；`retrace run --dry-run` 只打印执行计划，不运行任何命令。 |
+| **AI Agent 只读接口** | `retrace mcp --project .` 通过标准输入输出提供 MCP 工具：列出运行、读取详情、对比两次运行、搜索日志；只读、不会执行命令，可直接配置到 Claude Code / Cursor / Codex 等支持 MCP 的客户端。 |
 | **本地中文查看器** | 深色玻璃拟态、中文界面：运行搜索/状态筛选、摘要卡、步骤时间线、日志/哈希/原始记录、ZIP 导出、5 秒静默刷新与键盘快捷键。 |
 | **离线 HTML 报告** | `retrace report` 生成单文件中文 HTML，内嵌运行记录与 stdout/stderr 日志；无需服务端或网络，双击即可打开，适合贴 Issue 或发给同事。 |
-| **本地优先与零依赖** | 运行时只用 Python 标准库，不引入第三方依赖；数据只写入项目里的 `.retrace/`，不会上传到任何服务。 |
+| **本地优先与零依赖** | 运行时只用 Python 标准库，不引入第三方依赖；数据只写入项目里的 `.retrace/`，不会上传到任何服务；`init` / `run` 会自动写入 `.retrace/.gitignore`，避免把可能含敏感日志的运行记录误提交进 Git。 |
 | **只读与最小暴露面** | 运行记录查看器只有 `GET` 接口，默认监听 `127.0.0.1`；桌面控制 API 只监听本机并用随机令牌校验；日志路径限制在运行目录内，单次上限 2 MiB，并带 CSP、`nosniff`、`X-Frame-Options: DENY` 等安全头。 |
 
 > [!NOTE]
-> **适用范围**：v0.4 面向线性 shell 步骤和 cron 任务，任一步失败即停止。它不是 DAG 工作流平台，不做并行调度、容器隔离、账号体系或 SaaS；重跑是便捷重跑，不会恢复缺失输入，也不会撤销副作用。
+> **适用范围**：v0.5 面向线性 shell 步骤和 cron 任务，任一步失败即停止。它不是 DAG 工作流平台，不做并行调度、容器隔离、账号体系或 SaaS；重跑是便捷重跑，不会恢复缺失输入，也不会撤销副作用。
 
 ---
 
@@ -154,7 +156,10 @@ Windows 桌面版不要求命令行；如果你是 Linux / macOS / WSL 用户，
 ```bash
 python3 -m retrace --version
 python3 -m retrace run examples/hello/retrace.json
-python3 -m retrace list --project examples/hello
+python3 -m retrace list --project examples/hello --status passed --limit 5
+python3 -m retrace run examples/hello/retrace.json --dry-run
+python3 -m retrace search "hello" --project examples/hello --since 7d
+python3 -m retrace prune --project examples/hello --keep 20 --dry-run
 python3 -m retrace ui --project examples/hello
 ```
 
@@ -174,6 +179,25 @@ python3 -m retrace diff "$RUN_B" "$RUN_A" --project examples/hello || true
 python3 -m retrace rerun "$RUN_A" --from summarize --project examples/hello
 python3 -m retrace report "$RUN_A" --project examples/hello -o retrace-report.html
 ```
+
+### 给 AI 编程助手用：只读 MCP 服务
+
+`retrace mcp --project <项目目录>` 通过 stdio 提供四个只读工具：`retrace_list_runs`、`retrace_get_run`、`retrace_diff_runs`、`retrace_search_runs`。它不会启动命令，也不会修改运行记录。
+
+在支持 MCP 的客户端（Claude Code、Cursor、Codex 等）里添加：
+
+```json
+{
+  "mcpServers": {
+    "retrace": {
+      "command": "retrace",
+      "args": ["mcp", "--project", "/path/to/your/project"]
+    }
+  }
+}
+```
+
+Windows 桌面版用户请使用控制台版 `retrace-cli.exe` 作为 `command`（例如 `C:\\path\\retrace-cli.exe`），不要用无控制台的 `Retrace.exe`，因为 MCP 需要标准输入输出。若使用源码运行，也可以填 `python3 -m retrace` 并把 `mcp`、`--project`、路径依次放进 `args`。
 
 最小 `retrace.json`：
 
@@ -204,23 +228,24 @@ python3 -m retrace report "$RUN_A" --project examples/hello -o retrace-report.ht
 
 ### 方式一：Windows 一键版（新手推荐）
 
-前往 [GitHub Releases 最新版](https://github.com/Pomelo8023/retrace/releases/latest)，下载 **`Retrace.exe`**（v0.4.0 起提供），双击即可，无需安装 Python。
+前往 [GitHub Releases 最新版](https://github.com/Pomelo8023/retrace/releases/latest)，下载 **`Retrace.exe`**（v0.4.0 起提供），双击即可，无需安装 Python。v0.5.0 起同一 Release 还提供 **`retrace-cli.exe`**（命令行 / 脚本 / MCP 控制台版），适合批处理、PowerShell、计划任务和 AI 助手接入。
 
-- 免安装、免配置，单文件约 9 MB（v0.4.0，内含 Python 运行环境与界面资源）；
-- 首次启动会在 `%LOCALAPPDATA%\Retrace\workspace` 准备示例项目；
-- 想彻底移除：退出桌面版后删除 `Retrace.exe` 和 `%LOCALAPPDATA%\Retrace` 文件夹即可。
+- 免安装、免配置，单文件约 9 MB（内含 Python 运行环境与界面资源）；
+- 桌面版首次启动会在 `%LOCALAPPDATA%\Retrace\workspace` 准备示例项目；
+- 想彻底移除：退出桌面版后删除 `Retrace.exe` / `retrace-cli.exe` 和 `%LOCALAPPDATA%\Retrace` 文件夹即可。
+- 每个 Release 同时附带 `SHA256SUMS.txt`，可用 `Get-FileHash <文件> -Algorithm SHA256` 对照核验下载完整性。
 
 ### 方式二：Python 安装包（Linux / macOS / WSL，或需要命令行的用户）
 
 前往 [GitHub Releases 最新版](https://github.com/Pomelo8023/retrace/releases/latest)，在 **Assets** 中下载：
 
-- `retrace_local-0.4.0-py3-none-any.whl` —— 安装包
-- `retrace_local-0.4.0.tar.gz` —— 源码包
+- `retrace_local-0.5.0-py3-none-any.whl` —— 安装包
+- `retrace_local-0.5.0.tar.gz` —— 源码包
 
 安装并验证：
 
 ```bash
-python3 -m pip install retrace_local-0.4.0-py3-none-any.whl
+python3 -m pip install retrace_local-0.5.0-py3-none-any.whl
 retrace --version
 retrace init ./demo
 retrace run ./demo/retrace.json
@@ -244,13 +269,13 @@ retrace --version
 
 | 平台 | 支持情况 | 说明 |
 | :--- | :--- | :--- |
-| **Windows 10/11** | 官方 CI 构建并冒烟测试 | 下载 `Retrace.exe` 双击即用；CI 使用 `windows-latest` 运行桌面测试、构建 exe 并执行 `--self-test`。命令行 / 脚本能力建议在 WSL 中使用。 |
+| **Windows 10/11** | 官方 CI 构建并冒烟测试 | 下载 `Retrace.exe` 双击即用，`retrace-cli.exe` 用于命令行 / 计划任务 / MCP；CI 使用 `windows-latest` 运行桌面测试、构建两个 exe 并分别冒烟测试。也可以继续使用 WSL + Python 包。 |
 | **Linux** | 官方 CI 覆盖 | Ubuntu 24.04 × Python 3.9 / 3.10 / 3.11 / 3.12 全矩阵通过。 |
 | **macOS** | 可用，独立冒烟 | POSIX shell；`retrace ui` 正常；仓库带独立的 macOS Python 3.12 冒烟工作流（手动/每周）。 |
 | **Android / iOS** | 只读查看 | 不安装 App：同一 Wi-Fi 下用手机浏览器打开桌面版给出的链接即可查看；手机本身不能采集运行记录。 |
 
 > [!TIP]
-> **下载后建议校验 SHA256**：只从本项目 [GitHub Releases](https://github.com/Pomelo8023/retrace/releases) 获取可执行文件和安装包。v0.4.0 的 `Retrace.exe` SHA256 为 `b6bdd7d095a72cd40a1c65b438ef9822ecde760ee1adb5015a2a5bfb097e5b46`，Windows PowerShell 可用 `Get-FileHash .\Retrace.exe -Algorithm SHA256` 核对。`retrace-local` 目前还没有发布到 PyPI，请先从 Releases 或源码安装。
+> **下载后建议校验 SHA256**：只从本项目 [GitHub Releases](https://github.com/Pomelo8023/retrace/releases) 获取可执行文件和安装包。每个 Release 附带 `SHA256SUMS.txt`，Windows PowerShell 可用 `Get-FileHash .\Retrace.exe -Algorithm SHA256` 对照核验。`retrace-local` 目前还没有发布到 PyPI，请先从 Releases 或源码安装。
 
 ---
 
@@ -289,6 +314,20 @@ retrace --version
 <br>
 
 Make、just、Task 是任务运行器，擅长“把命令跑起来”；cron 只会留下零散日志或邮件。Retrace 不负责替代它们，而是给每次运行留下结构化现场：每一步的命令、耗时、退出码、stdout/stderr、声明的输入输出 SHA-256，以及一个可以浏览、对比、重跑和导出的运行历史。
+
+</details>
+
+<details>
+<summary><strong>和 ocura-oss / backscroll / mise / RunWisp 这些同类项目比怎么样？</strong></summary>
+
+<br>
+
+- **ocura-oss**：同样是本地优先、零依赖的执行账本，偏重单条命令、分支/标签和观察值；Retrace 更偏“多步骤任务 + 可复现证据”，强在 Windows 双击桌面版、中文界面、离线报告、文件哈希 diff 和从失败步骤重跑。v0.5.0 起 Retrace 也补上了只读 MCP 和运行搜索。
+- **backscroll / hx**：常驻 shell 记录器，自动记录你在终端敲的每条命令及输出并支持全文检索；Retrace 不接管 shell，只记录你显式声明的任务清单，换来更清晰的结构、输入输出哈希和可重跑步骤。
+- **mise / just / Task**：任务运行器，强在依赖图、缓存和并行；Retrace 是它们旁边的“黑匣子”，不替代任务定义，而是给每次运行留下可读、可比对、可分享的现场。
+- **RunWisp / cron 管理器**：常驻守护进程和调度器，强在定时、重试、进程守护和 Web 面板；Retrace 不常驻后台、不做调度，适合已经在用 cron / systemd / 手动运行的脚本。
+
+如果你只需要“给已有脚本或 cron 任务加一层可追溯记录，并且希望新手双击就能看”，Retrace 是最省事的选择；需要常驻调度或复杂依赖图时，可以把它和上面的工具组合使用。
 
 </details>
 

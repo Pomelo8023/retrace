@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.5.0
+
+向同类优秀开源项目取长补短，把 Retrace 补成更完整的产品：
+
+- 新增 `retrace search <关键词>`：在运行 ID、步骤 ID、命令、stdout、stderr 里全文搜索，支持 `--status`、`--since 30m/24h/7d/ISO 日期`、`--limit`、`--context`、`--json`，不依赖外部服务或索引。
+- 新增只读 MCP 服务 `retrace mcp --project <目录>`：通过 stdio 向 Claude Code、Cursor、Codex 等客户端提供 `retrace_list_runs`、`retrace_get_run`、`retrace_diff_runs`、`retrace_search_runs`，仅读取本地记录，不执行命令。
+- 新增 `retrace run --dry-run`：只打印步骤执行计划，不执行命令、不写运行记录。
+- 新增 `retrace list --status/--limit/--json` 与 `retrace prune --keep N [--dry-run] [--json]`，方便脚本集成与清理旧运行。
+- `init` 与 `run` 自动写入 `.retrace/.gitignore`，默认避免把可能含敏感信息的运行日志提交进 Git；不覆盖用户已有文件。
+- Windows 发布包新增控制台版 `retrace-cli.exe`（`Retrace.exe` 仍为双击即用的桌面版），用于 PowerShell、计划任务、批处理与 MCP；Release 同时生成 `SHA256SUMS.txt`。
+- 新增 `tests/test_product_features.py`（6 个测试），覆盖搜索、清理、dry-run、列表过滤、状态目录 .gitignore 与 MCP 协议；全套测试 41 个通过。
+- README 增加与 ocura-oss、backscroll、mise、RunWisp 等同类项目的定位对比，以及 MCP 配置说明；版本升级到 0.5.0。
+
 ## 0.4.0
 
 小白也能直接用的中文桌面版：

@@ -148,9 +148,27 @@ From the repository root:
 ```bash
 python3 -m retrace --version
 python3 -m retrace run examples/hello/retrace.json
-python3 -m retrace list --project examples/hello
+python3 -m retrace list --project examples/hello --status passed --limit 5
+python3 -m retrace run examples/hello/retrace.json --dry-run
+python3 -m retrace search "hello" --project examples/hello --since 7d
+python3 -m retrace prune --project examples/hello --keep 20 --dry-run
 python3 -m retrace ui --project examples/hello
 ```
+
+Read-only MCP server for AI coding agents (v0.5.0):
+
+```json
+{
+  "mcpServers": {
+    "retrace": {
+      "command": "retrace",
+      "args": ["mcp", "--project", "/path/to/your/project"]
+    }
+  }
+}
+```
+
+Tools: `retrace_list_runs`, `retrace_get_run`, `retrace_diff_runs`, `retrace_search_runs`. On Windows use `retrace-cli.exe` (or `python -m retrace` with `args: ["mcp", "--project", "..."]`); MCP needs stdio, so use the console build rather than the windowed `Retrace.exe`.
 
 The local read-only Trace Viewer opens at `http://127.0.0.1:8765/` by default.
 
@@ -194,9 +212,9 @@ Minimal `retrace.json`:
 
 ### Option 1: Windows one-click app (recommended for beginners)
 
-Open the [latest GitHub Release](https://github.com/Pomelo8023/retrace/releases/latest), download **`Retrace.exe`** (available from v0.4.0), and double-click it. No Python installation is required.
+Open the [latest GitHub Release](https://github.com/Pomelo8023/retrace/releases/latest), download **`Retrace.exe`** (available from v0.4.0), and double-click it. No Python installation is required. From v0.5.0 the same release also ships **`retrace-cli.exe`** for PowerShell, Task Scheduler, scripts and MCP clients.
 
-- Single portable executable (about 9 MB in v0.4.0) with Python runtime and UI assets bundled;
+- Single portable executable (about 9 MB) with Python runtime and UI assets bundled; a separate console `retrace-cli.exe` covers scripts and MCP;
 - On first launch it prepares sample runs in `%LOCALAPPDATA%\Retrace\workspace`;
 - To remove it completely, exit the desktop app and delete `Retrace.exe` and `%LOCALAPPDATA%\Retrace`.
 
@@ -204,13 +222,13 @@ Open the [latest GitHub Release](https://github.com/Pomelo8023/retrace/releases/
 
 Open the [latest GitHub Release](https://github.com/Pomelo8023/retrace/releases/latest) and grab:
 
-- `retrace_local-0.4.0-py3-none-any.whl` — installable wheel
-- `retrace_local-0.4.0.tar.gz` — source archive
+- `retrace_local-0.5.0-py3-none-any.whl` — installable wheel
+- `retrace_local-0.5.0.tar.gz` — source archive
 
 Install and verify:
 
 ```bash
-python3 -m pip install retrace_local-0.4.0-py3-none-any.whl
+python3 -m pip install retrace_local-0.5.0-py3-none-any.whl
 retrace --version
 retrace init ./demo
 retrace run ./demo/retrace.json
@@ -234,13 +252,13 @@ retrace --version
 
 | Platform | Status | Notes |
 | :--- | :--- | :--- |
-| **Windows 10/11** | CI-built and smoke-tested | Download `Retrace.exe` and double-click. CI runs desktop tests on `windows-latest`, builds the exe and runs `--self-test`. Use the CLI inside WSL when scripting. |
+| **Windows 10/11** | CI-built and smoke-tested | Download `Retrace.exe` and double-click; `retrace-cli.exe` covers CLI / Task Scheduler / MCP. CI runs desktop tests on `windows-latest`, builds both exes and smoke-tests them. WSL + the Python package still works. |
 | **Linux** | Official CI | Ubuntu 24.04 × Python 3.9 / 3.10 / 3.11 / 3.12, all green. |
 | **macOS** | Works, separate smoke | POSIX shell; `retrace ui` works; the repo includes an independent macOS Python 3.12 smoke workflow (manual / weekly). |
 | **Android / iOS** | Read-only viewing | No app needed: open the LAN link from the desktop console in a mobile browser. Phones cannot record runs themselves. |
 
 > [!TIP]
-> **Verify checksums after downloading**: download only from [GitHub Releases](https://github.com/Pomelo8023/retrace/releases). The v0.4.0 `Retrace.exe` SHA256 is `b6bdd7d095a72cd40a1c65b438ef9822ecde760ee1adb5015a2a5bfb097e5b46`; on Windows PowerShell verify with `Get-FileHash .\Retrace.exe -Algorithm SHA256`. `retrace-local` is not on PyPI yet — install from Releases or source.
+> **Verify checksums after downloading**: download only from [GitHub Releases](https://github.com/Pomelo8023/retrace/releases). Every release ships a `SHA256SUMS.txt`; on Windows PowerShell verify with `Get-FileHash .\Retrace.exe -Algorithm SHA256`. `retrace-local` is not on PyPI yet — install from Releases or source.
 
 ---
 
@@ -305,7 +323,7 @@ The viewer exists to inspect and debug, not to start, edit or delete runs. Read-
 
 <br>
 
-Yes, since v0.4.0: download `Retrace.exe` from Releases and double-click it; Python is bundled and the interface is Chinese. Windows CI runs desktop tests, builds the executable and smoke-tests it. For CLI / cron scripting on Windows, use WSL and the Python package.
+Yes, since v0.4.0: download `Retrace.exe` from Releases and double-click it; Python is bundled and the interface is Chinese. Windows CI runs desktop tests, builds the executable and smoke-tests it. Since v0.5.0, `retrace-cli.exe` is also shipped for PowerShell, Task Scheduler and MCP clients; WSL + the Python package still works.
 
 </details>
 

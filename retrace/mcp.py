@@ -1,0 +1,320 @@
+"""Read-only Model Context Protocol server over stdio for Retrace."""
+
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+from typing import Any, TextIO
+
+from .core import (
+    RETRACE_VERSION,
+    RetraceError,
+    diff_runs,
+    list_runs,
+    load_run,
+    run_summary,
+)
+from .search import search_runs
+
+DEFAULT_PROTOCOL_VERSION = "2025-06-18"
+MAX_LIST_LIMIT = 100
+
+TOOLS: list[dict[str, Any]] = [
+    {
+        "name": "retrace_list_runs",
+        "description": "List recent local Retrace runs for a project, newest first, with status and duration summaries.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "project": {
+                    "type": "string",
+                    "description": "Project directory. Defaults to the project passed to `retrace mcp --project`.",
+                },
+                "status": {
+                    "type": "string",
+                    "enum": ["passed", "failed", "running"],
+                    "description": "Only return runs with this status.",
+                },
+                "limit": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": MAX_LIST_LIMIT,
+                    "default": 20,
+                },
+            },
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "retrace_get_run",
+        "description": "Read one recorded Retrace run, including steps, hashes and log paths. Read-only: it never executes commands.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "run_id": {"type": "string", "description": "Recorded run id."},
+                "project": {
+                    "type": "string",
+                    "description": "Project directory override.",
+                },
+            },
+            "required": ["run_id"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "retrace_diff_runs",
+        "description": "Compare two recorded Retrace runs: run status, environment, commands and input/output hashes.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "left": {"type": "string", "description": "Older / baseline run id."},
+                "right": {"type": "string", "description": "Newer run id."},
+                "project": {
+                    "type": "string",
+                    "description": "Project directory override.",
+                },
+            },
+            "required": ["left", "right"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "retrace_search_runs",
+        "description": "Search recorded Retrace runs across run ids, projects, commands, stdout and stderr. Returns matching snippets.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "query": {
+                    "type": "string",
+                    "description": "Words to search for; all words must appear in the run.",
+                },
+                "status": {
+                    "type": "string",
+                    "enum": ["passed", "failed", "running"],
+                    "description": "Optional status filter.",
+                },
+                "since": {
+                    "type": "string",
+                    "description": "Only runs newer than this duration (30m, 24h, 7d) or ISO date.",
+                },
+                "limit": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 50,
+                    "default": 10,
+                },
+                "project": {
+                    "type": "string",
+                    "description": "Project directory override.",
+                },
+            },
+            "required": ["query"],
+            "additionalProperties": False,
+        },
+    },
+]
+
+_TOOL_ARGS: dict[str, set[str]] = {
+    tool["name"]: set(tool["inputSchema"].get("properties", {})) for tool in TOOLS
+}
+
+
+def _resolve_project(raw: Any, default: Path) -> Path:
+    if raw is None:
+        return default
+    if not isinstance(raw, str) or not raw.strip():
+        raise RetraceError("project must be a non-empty path string")
+    root = Path(raw).expanduser().resolve()
+    if not root.is_dir():
+        raise RetraceError(f"project directory not found: {root}")
+    return root
+
+
+def _validate_arguments(name: str, arguments: Any) -> dict[str, Any]:
+    if arguments is None:
+        arguments = {}
+    if not isinstance(arguments, dict):
+        raise RetraceError("arguments must be an object")
+    unknown = set(arguments) - _TOOL_ARGS[name]
+    if unknown:
+        raise RetraceError(f"unknown argument(s): {', '.join(sorted(unknown))}")
+    return arguments
+
+
+def _limit(value: Any, default: int, maximum: int) -> int:
+    if value is None:
+        return default
+    if (
+        not isinstance(value, int)
+        or isinstance(value, bool)
+        or not 1 <= value <= maximum
+    ):
+        raise RetraceError(f"limit must be an integer between 1 and {maximum}")
+    return value
+
+
+def _call_tool(name: str, args: dict[str, Any], default_project: Path) -> Any:
+    project = _resolve_project(args.get("project"), default_project)
+    if name == "retrace_list_runs":
+        status = args.get("status")
+        if status is not None and status not in ("passed", "failed", "running"):
+            raise RetraceError(f"invalid status: {status}")
+        limit = _limit(args.get("limit"), 20, MAX_LIST_LIMIT)
+        matched = [
+            run
+            for run in list_runs(project)
+            if status is None or run.get("status") == status
+        ]
+        return {
+            "project": str(project),
+            "total": len(matched),
+            "runs": [run_summary(run) for run in matched[:limit]],
+        }
+    if name == "retrace_get_run":
+        run_id = args.get("run_id")
+        if not isinstance(run_id, str) or not run_id.strip():
+            raise RetraceError("run_id is required")
+        return load_run(project, run_id)
+    if name == "retrace_diff_runs":
+        left, right = args.get("left"), args.get("right")
+        if (
+            not isinstance(left, str)
+            or not left.strip()
+            or not isinstance(right, str)
+            or not right.strip()
+        ):
+            raise RetraceError("left and right run ids are required")
+        return diff_runs(project, left, right)
+    if name == "retrace_search_runs":
+        query = args.get("query")
+        if not isinstance(query, str) or not query.strip():
+            raise RetraceError("query is required")
+        return search_runs(
+            project,
+            query,
+            status=args.get("status"),
+            since=args.get("since"),
+            limit=_limit(args.get("limit"), 10, 50),
+            context=80,
+        )
+    raise RetraceError(f"unknown tool: {name}")
+
+
+def _success(message_id: Any, result: Any) -> dict[str, Any]:
+    return {"jsonrpc": "2.0", "id": message_id, "result": result}
+
+
+def _error(message_id: Any, code: int, message: str) -> dict[str, Any]:
+    return {
+        "jsonrpc": "2.0",
+        "id": message_id,
+        "error": {"code": code, "message": message},
+    }
+
+
+def handle_message(message: Any, default_project: Path) -> dict[str, Any] | None:
+    """Handle one decoded JSON-RPC message; notifications return None."""
+    if not isinstance(message, dict) or message.get("jsonrpc") != "2.0":
+        return _error(None, -32600, "Invalid Request")
+    method = message.get("method")
+    if not isinstance(method, str) or not method:
+        return _error(message.get("id"), -32600, "Invalid Request")
+    if "id" not in message:
+        return None
+    message_id = message.get("id")
+    params = message.get("params")
+    if not isinstance(params, dict):
+        params = {}
+    try:
+        if method == "initialize":
+            version = params.get("protocolVersion")
+            if not isinstance(version, str) or not version:
+                version = DEFAULT_PROTOCOL_VERSION
+            return _success(
+                message_id,
+                {
+                    "protocolVersion": version,
+                    "capabilities": {"tools": {"listChanged": False}},
+                    "serverInfo": {"name": "retrace", "version": RETRACE_VERSION},
+                    "instructions": "Read-only access to local Retrace runs. Start with retrace_list_runs or retrace_search_runs, then inspect with retrace_get_run or compare with retrace_diff_runs.",
+                },
+            )
+        if method == "ping":
+            return _success(message_id, {})
+        if method == "tools/list":
+            return _success(message_id, {"tools": TOOLS})
+        if method == "tools/call":
+            name = params.get("name")
+            if not isinstance(name, str) or name not in _TOOL_ARGS:
+                return _error(message_id, -32602, f"Unknown tool: {name}")
+            try:
+                arguments = _validate_arguments(name, params.get("arguments"))
+                result = _call_tool(name, arguments, default_project)
+            except RetraceError as exc:
+                return _success(
+                    message_id,
+                    {"content": [{"type": "text", "text": str(exc)}], "isError": True},
+                )
+            except Exception as exc:  # noqa: BLE001  # pragma: no cover - server boundary
+                return _success(
+                    message_id,
+                    {
+                        "content": [{"type": "text", "text": f"internal error: {exc}"}],
+                        "isError": True,
+                    },
+                )
+            return _success(
+                message_id,
+                {
+                    "content": [
+                        {
+                            "type": "text",
+                            "text": json.dumps(result, ensure_ascii=False, indent=2),
+                        }
+                    ],
+                    "isError": False,
+                },
+            )
+        return _error(message_id, -32601, f"Method not found: {method}")
+    except Exception as exc:  # noqa: BLE001  # pragma: no cover - server boundary
+        return _error(message_id, -32603, f"Internal error: {exc}")
+
+
+def serve(
+    default_project: Path,
+    *,
+    stdin: TextIO | None = None,
+    stdout: TextIO | None = None,
+    stderr: TextIO | None = None,
+) -> int:
+    """Serve newline-delimited JSON-RPC over stdio until stdin closes."""
+    inp = stdin or sys.stdin
+    out = stdout or sys.stdout
+    err = stderr or sys.stderr
+    for raw_line in inp:
+        line = raw_line.strip()
+        if not line:
+            continue
+        try:
+            message = json.loads(line)
+        except json.JSONDecodeError as exc:
+            response: dict[str, Any] | None = _error(
+                None, -32700, f"Parse error: {exc}"
+            )
+        else:
+            try:
+                response = handle_message(message, default_project)
+            except Exception as exc:  # noqa: BLE001  # pragma: no cover - server boundary
+                response = _error(None, -32603, f"Internal error: {exc}")
+        if response is None:
+            continue
+        try:
+            out.write(
+                json.dumps(response, ensure_ascii=False, separators=(",", ":")) + "\n"
+            )
+            out.flush()
+        except BrokenPipeError:
+            err.write("retrace mcp: client closed the connection\n")
+            return 1
+    return 0

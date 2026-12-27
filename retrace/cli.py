@@ -16,12 +16,16 @@ from .core import (
     export_run,
     init_project,
     list_runs,
+    load_manifest,
     load_run,
+    prune_runs,
     rerun_from,
     run_directory,
     run_manifest,
+    run_summary,
 )
 from .report import render_report
+from .search import search_runs
 from .ui_server import serve_ui
 
 
@@ -193,6 +197,34 @@ def cmd_init(args: argparse.Namespace) -> int:
 
 def cmd_run(args: argparse.Namespace) -> int:
     manifest_path = Path(args.manifest)
+    if args.dry_run:
+        try:
+            project_root, manifest = load_manifest(manifest_path)
+        except RetraceError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
+        steps = manifest.get("steps", [])
+        print(
+            f"Plan: {manifest.get('name', '-')} ({len(steps)} steps) — dry run, "
+            "no commands executed and no run record written."
+        )
+        print(f"Project: {project_root}")
+        for index, step in enumerate(steps, start=1):
+            print(
+                f"  [{index}/{len(steps)}] {step.get('id', '?')}: {step.get('run', '-')}"
+            )
+            details = []
+            if step.get("cwd"):
+                details.append(f"cwd={step['cwd']}")
+            if step.get("timeout"):
+                details.append(f"timeout={step['timeout']}s")
+            if step.get("inputs"):
+                details.append("inputs=" + ", ".join(str(x) for x in step["inputs"]))
+            if step.get("outputs"):
+                details.append("outputs=" + ", ".join(str(x) for x in step["outputs"]))
+            if details:
+                print("      " + "  ".join(details))
+        return 0
     try:
         run = run_manifest(manifest_path)
     except RetraceError as exc:
@@ -211,7 +243,19 @@ def cmd_list(args: argparse.Namespace) -> int:
     except RetraceError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
+    if args.limit is not None and args.limit < 1:
+        print("error: --limit must be at least 1", file=sys.stderr)
+        return 2
     runs = list_runs(project_root)
+    if args.status:
+        runs = [run for run in runs if run.get("status") == args.status]
+    if args.limit is not None:
+        runs = runs[: args.limit]
+    if args.json:
+        print(
+            json.dumps([run_summary(run) for run in runs], ensure_ascii=False, indent=2)
+        )
+        return 0
     if not runs:
         print("No runs yet. Run `retrace run retrace.json` first.")
         return 0
@@ -223,6 +267,71 @@ def cmd_list(args: argparse.Namespace) -> int:
             f"{run.get('started_at', '-')!s:<22} {run.get('project', '-')}"
         )
     return 0
+
+
+def cmd_search(args: argparse.Namespace) -> int:
+    try:
+        project_root = _project_dir(args.project)
+        result = search_runs(
+            project_root,
+            args.query,
+            status=args.status,
+            since=args.since,
+            limit=args.limit,
+            context=args.context,
+        )
+    except RetraceError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    if args.json:
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+        return 0 if result["results"] else 1
+    if not result["results"]:
+        print(f"No runs matched {args.query!r}.")
+        return 1
+    print(
+        f"Found {result['total']} matching run(s) for {args.query!r} "
+        f"(showing {result['returned']}):"
+    )
+    for item in result["results"]:
+        print(
+            f"{item.get('run_id', '-'):<28} {item.get('status', '-'):<8} "
+            f"{item.get('started_at', '-')!s:<22} {item.get('project', '-')}"
+        )
+        for snippet in item.get("matches", []):
+            print(f"    {snippet['field']}: {snippet['snippet']}")
+    return 0
+
+
+def cmd_prune(args: argparse.Namespace) -> int:
+    try:
+        project_root = _project_dir(args.project)
+        result = prune_runs(project_root, keep=args.keep, dry_run=args.dry_run)
+    except RetraceError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    if args.json:
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+        return 0
+    verb = "Would remove" if result["dry_run"] else "Removed"
+    print(
+        f"{verb} {len(result['removed'])} run(s); keeping {len(result['kept'])} newest "
+        f"(keep={args.keep})."
+    )
+    for run_id in result["removed"]:
+        print(f"  - {run_id}")
+    return 0
+
+
+def cmd_mcp(args: argparse.Namespace) -> int:
+    from .mcp import serve
+
+    try:
+        project_root = _project_dir(args.project)
+    except RetraceError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    return serve(project_root)
 
 
 def cmd_show(args: argparse.Namespace) -> int:
@@ -339,11 +448,56 @@ def build_parser() -> argparse.ArgumentParser:
     run_parser.add_argument(
         "manifest", nargs="?", default="retrace.json", help="path to retrace.json"
     )
+    run_parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="print the plan without executing commands or writing a run",
+    )
     run_parser.set_defaults(func=cmd_run)
 
     list_parser = sub.add_parser("list", help="list recorded runs")
     list_parser.add_argument("--project", default=".", help="project directory")
+    list_parser.add_argument(
+        "--status", choices=("passed", "failed", "running"), help="filter by status"
+    )
+    list_parser.add_argument("--limit", type=int, help="maximum number of runs")
+    list_parser.add_argument("--json", action="store_true", help="print JSON summaries")
     list_parser.set_defaults(func=cmd_list)
+
+    search_parser = sub.add_parser(
+        "search", help="search run ids, commands, stdout and stderr"
+    )
+    search_parser.add_argument("query", help="words to search for")
+    search_parser.add_argument("--project", default=".", help="project directory")
+    search_parser.add_argument(
+        "--status", choices=("passed", "failed", "running"), help="filter by status"
+    )
+    search_parser.add_argument(
+        "--since", help="only runs newer than 30m / 24h / 7d or an ISO date"
+    )
+    search_parser.add_argument("--limit", type=int, default=20, help="maximum results")
+    search_parser.add_argument(
+        "--context", type=int, default=80, help="context characters around a match"
+    )
+    search_parser.add_argument("--json", action="store_true", help="print JSON")
+    search_parser.set_defaults(func=cmd_search)
+
+    prune_parser = sub.add_parser("prune", help="remove old recorded runs")
+    prune_parser.add_argument("--project", default=".", help="project directory")
+    prune_parser.add_argument(
+        "--keep", type=int, default=20, help="number of newest runs to keep"
+    )
+    prune_parser.add_argument(
+        "--dry-run", action="store_true", help="show what would be removed"
+    )
+    prune_parser.add_argument("--json", action="store_true", help="print JSON")
+    prune_parser.set_defaults(func=cmd_prune)
+
+    mcp_parser = sub.add_parser(
+        "mcp", help="serve read-only tools to AI coding agents over MCP stdio"
+    )
+    mcp_parser.add_argument("--project", default=".", help="default project directory")
+    mcp_parser.set_defaults(func=cmd_mcp)
 
     show_parser = sub.add_parser("show", help="show one recorded run")
     show_parser.add_argument("run_id")
