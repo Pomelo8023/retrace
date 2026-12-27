@@ -20,11 +20,12 @@ Retrace is a local developer tool, not a sandbox or a hardened multi-tenant serv
 
 - Commands in `retrace.json` execute with the current user's permissions; only run manifests you trust.
 - `.retrace/runs/` may contain raw stdout/stderr and full command lines. Treat run directories, zip exports, and offline HTML reports as sensitive log archives.
+- Since v0.6.0, built-in and custom (`redact` / `--redact`) patterns scrub commands, stdout/stderr, errors, `run.json` and the saved `manifest.json` after each step exits. Redaction is a best-effort post-processing safeguard, not a sandbox: logs are briefly raw while a command is running, unknown secret formats can slip through, and rerun/branch reuse the scrubbed saved manifest.
 - `env_allowlist` records presence and SHA-256 hashes of selected environment variables. Do not list secrets; low-entropy values can be guessed.
 - `retrace ui` binds to `127.0.0.1` by default and exposes only `GET` endpoints. Binding to another address prints a warning; do not expose it to untrusted networks.
 - Log reads are restricted to paths inside the run directory and capped at 2 MiB per request.
 - The offline HTML report embeds raw logs into the file. Review it before sharing.
-- Retrace does not automatically redact secrets from command lines or output.
+- Default redaction is best-effort; review your own log output and rotate secrets if a real credential was exposed.
 - Manifest paths, `cwd`, output globs, export targets, and report targets are checked against the project/run root, but local filesystem permissions remain the final boundary.
 
 If you find a path escape, HTML/script injection, arbitrary file read via the UI, or unsafe archive/report write, please report it privately.

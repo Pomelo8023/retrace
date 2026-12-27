@@ -1,0 +1,149 @@
+"""Redact secrets before saving commands, manifests and logs."""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+from pathlib import Path
+from typing import Any
+
+from .core import RetraceError
+
+REPLACEMENT = "[REDACTED]"
+
+# Each rule is (compiled regex, replacement callable). Replacement callables
+# receive the match object and return the safe text.
+_RawRule = tuple[re.Pattern[str], Any]
+
+DEFAULT_RAW_RULES: list[tuple[str, Any]] = [
+    (
+        r"\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})\b",
+        lambda match: REPLACEMENT,
+    ),
+    (r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b", lambda match: REPLACEMENT),
+    (r"\bsk-[A-Za-z0-9_-]{20,}\b", lambda match: REPLACEMENT),
+    (r"\bxox[baprs]-[A-Za-z0-9-]{10,}\b", lambda match: REPLACEMENT),
+    (
+        r"(?i)\bBearer\s+[A-Za-z0-9._~+/=-]{12,}",
+        lambda match: "Bearer " + REPLACEMENT,
+    ),
+    (
+        r"(?i)\b(https?://)([^/\s:@]+):([^/\s@]+)@",
+        lambda match: f"{match.group(1)}{REPLACEMENT}@",
+    ),
+    (
+        r"(?i)\b(password|passwd|pwd|token|secret|api[_-]?key|access[_-]?key|client[_-]?secret)(\s*[:=]\s*)(['\"]?)([^\s'\"`;,]{6,})(['\"]?)",
+        lambda match: (
+            f"{match.group(1)}{match.group(2)}{match.group(3)}"
+            f"{REPLACEMENT}{match.group(5)}"
+        ),
+    ),
+]
+
+
+def build_rules(
+    extra_patterns: list[str] | tuple[str, ...] | None = None,
+) -> list[_RawRule]:
+    """Compile default rules plus user supplied regular expressions."""
+    rules: list[_RawRule] = [
+        (re.compile(pattern, re.MULTILINE), replacement)
+        for pattern, replacement in DEFAULT_RAW_RULES
+    ]
+    for raw in extra_patterns or []:
+        if not isinstance(raw, str) or not raw.strip():
+            raise RetraceError("redact patterns must be non-empty strings")
+        try:
+            compiled = re.compile(raw, re.MULTILINE)
+        except re.error as exc:
+            raise RetraceError(f"invalid redact pattern {raw!r}: {exc}") from exc
+        rules.append((compiled, lambda match: REPLACEMENT))
+    return rules
+
+
+def redact_text(text: str, rules: list[_RawRule] | None = None) -> str:
+    active = rules if rules is not None else build_rules()
+    result = text
+    for pattern, replacement in active:
+        result = pattern.sub(replacement, result)
+    return result
+
+
+def redact_file(path: Path, rules: list[_RawRule] | None = None) -> None:
+    """Redact a UTF-8 text log in place, preserving line structure."""
+    active = rules if rules is not None else build_rules()
+    if not path.is_file():
+        return
+    temp = path.with_name(path.name + ".redact.tmp")
+    try:
+        with (
+            path.open("r", encoding="utf-8", errors="replace", newline="") as source,
+            temp.open("w", encoding="utf-8", newline="") as target,
+        ):
+            for line in source:
+                target.write(redact_text(line, active))
+        os.replace(temp, path)
+    except OSError as exc:
+        try:
+            temp.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise RetraceError(f"cannot redact {path.name}: {exc}") from exc
+
+
+def redact_structure(
+    value: Any,
+    rules: list[_RawRule] | None = None,
+    *,
+    skip_keys: frozenset[str] = frozenset({"redact"}),
+) -> Any:
+    """Recursively redact strings inside JSON-like structures."""
+    active = rules if rules is not None else build_rules()
+    if isinstance(value, str):
+        return redact_text(value, active)
+    if isinstance(value, list):
+        return [redact_structure(item, active, skip_keys=skip_keys) for item in value]
+    if isinstance(value, dict):
+        return {
+            key: (
+                item
+                if key in skip_keys
+                else redact_structure(item, active, skip_keys=skip_keys)
+            )
+            for key, item in value.items()
+        }
+    return value
+
+
+def redact_manifest_file(
+    path: Path,
+    rules: list[_RawRule] | None = None,
+    *,
+    redact_patterns: list[str] | None = None,
+) -> None:
+    """Redact a saved manifest.json copy and persist effective custom patterns."""
+    active = rules if rules is not None else build_rules()
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise RetraceError(f"cannot read saved manifest for redaction: {exc}") from exc
+    cleaned = redact_structure(data, active)
+    if redact_patterns and isinstance(cleaned, dict):
+        cleaned["redact"] = list(redact_patterns)
+    try:
+        path.write_text(
+            json.dumps(cleaned, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+        )
+    except OSError as exc:
+        raise RetraceError(f"cannot write redacted manifest: {exc}") from exc
+
+
+__all__ = [
+    "DEFAULT_RAW_RULES",
+    "REPLACEMENT",
+    "build_rules",
+    "redact_file",
+    "redact_manifest_file",
+    "redact_structure",
+    "redact_text",
+]

@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.6.0
+
+把同类项目里成熟、但 Retrace 还缺的四项能力补齐，做成开箱即用的产品能力：
+
+- **运行标签与分支谱系**：`run` / `rerun` 支持 `--label KEY=VALUE`、`--tag`；manifest 顶层支持 `labels`；新增 `retrace branch <run-id> --reason "..."` 从任意运行派生新运行并继承标签，记录 `parent_run_id`、`branch_reason`；`list` / `search` 支持 `--label` 过滤；`diff` 单独输出 `label_changes` 且不影响语义一致性判定。
+- **日志自动脱敏**：新增 `retrace/redact.py`，内置 GitHub / AWS / Slack / OpenAI 风格令牌、`Bearer`、URL 账号密码与 `password/token/secret/api_key` 赋值规则；支持 `--redact <正则>` 与 manifest `"redact"`；命令、stdout/stderr、错误、`run.json` 与保存的 `manifest.json` 自动替换为 `[REDACTED]`。注意是步骤结束后的写回脱敏，不是执行沙箱。
+- **查看器双运行对比**：本地只读查看器与桌面版新增 `GET /api/runs/<left>/diff/<right>` 只读接口与“对比”弹层，直接展示标签变化、运行信息变化、环境变化、步骤增减、命令/日志摘要差异与耗时变化；运行头部展示标签、父运行与分支原因。离线 HTML 报告同步展示标签，不提供在线对比。
+- **监听自动重跑与 shell 补全**：新增 `retrace watch [retrace.json]`，轮询 manifest、步骤 `inputs` 与 `--path` 文件，变化后自动重跑（`--interval`、`--run-immediately`、`--max-runs`）；新增 `retrace completion bash|zsh|fish|powershell`。
+- 版本升级到 0.6.0；新增 `tests/test_v06_features.py`（6 个测试：标签过滤与校验、分支谱系、脱敏、watch、补全、查看器 diff 接口），全套 47 个测试通过；README / SECURITY 补充新能力与边界说明。
+
 ## 0.5.0
 
 向同类优秀开源项目取长补短，把 Retrace 补成更完整的产品：

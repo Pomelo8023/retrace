@@ -103,6 +103,7 @@ def search_runs(
     *,
     status: str | None = None,
     since: str | datetime | None = None,
+    labels: dict[str, str] | None = None,
     limit: int = 20,
     context: int = 80,
 ) -> dict[str, Any]:
@@ -134,6 +135,12 @@ def search_runs(
     for run in list_runs(root):
         if status is not None and run.get("status") != status:
             continue
+        if labels:
+            run_labels = (
+                run.get("labels") if isinstance(run.get("labels"), dict) else {}
+            )
+            if any(run_labels.get(key) != value for key, value in labels.items()):
+                continue
         if since_dt is not None:
             started = _started_at(run)
             if started is None or started < since_dt:
@@ -179,6 +186,7 @@ def search_runs(
         "query": query,
         "project": str(root),
         "status": status,
+        "labels": labels or {},
         "since": since_dt.isoformat() if since_dt is not None else None,
         "total": total,
         "returned": len(results),

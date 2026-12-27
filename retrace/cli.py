@@ -9,15 +9,18 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
+from .completions import completion_script
 from .core import (
     RETRACE_VERSION,
     RetraceError,
+    branch_from,
     diff_runs,
     export_run,
     init_project,
     list_runs,
     load_manifest,
     load_run,
+    normalize_labels,
     prune_runs,
     rerun_from,
     run_directory,
@@ -27,6 +30,7 @@ from .core import (
 from .report import render_report
 from .search import search_runs
 from .ui_server import serve_ui
+from .watch import watch_manifest, watched_files
 
 
 def _fmt_status(status: str) -> str:
@@ -40,6 +44,16 @@ def _project_dir(raw: str) -> Path:
     if not root.is_dir():
         raise RetraceError(f"project directory not found: {root}")
     return root
+
+
+def _parse_label_args(items: Sequence[str] | None) -> dict[str, str]:
+    raw: dict[str, str] = {}
+    for item in items or []:
+        if "=" not in item:
+            raise RetraceError(f"label must be KEY=VALUE: {item!r}")
+        key, value = item.split("=", 1)
+        raw[key.strip()] = value.strip()
+    return normalize_labels(raw)
 
 
 def print_run_summary(run: dict[str, Any]) -> None:
@@ -72,6 +86,15 @@ def print_run_detail(run: dict[str, Any], project_root: Path) -> None:
     print(f"Ended: {run.get('ended_at')}")
     print(f"Retrace: {run.get('retrace_version')}")
     print(f"Run directory: {run_dir}")
+    if isinstance(run.get("labels"), dict) and run["labels"]:
+        print(
+            "Labels: "
+            + ", ".join(f"{key}={value}" for key, value in run["labels"].items())
+        )
+    if run.get("parent_run_id"):
+        print(f"Parent run: {run['parent_run_id']}")
+    if run.get("branch_reason"):
+        print(f"Branch reason: {run['branch_reason']}")
     if run.get("failed_step"):
         print(f"Failed step: {run['failed_step']}")
     print()
@@ -141,6 +164,10 @@ def print_diff(diff: dict[str, Any]) -> None:
     for change in diff["run_changes"]:
         print(
             f"  run.{change['field']}: {_short(change['left'])} -> {_short(change['right'])}"
+        )
+    for change in diff.get("label_changes", []):
+        print(
+            f"  label.{change['key']}: {_short(change['left'])} -> {_short(change['right'])}"
         )
     for change in diff["environment_changes"]:
         print(
@@ -226,7 +253,10 @@ def cmd_run(args: argparse.Namespace) -> int:
                 print("      " + "  ".join(details))
         return 0
     try:
-        run = run_manifest(manifest_path)
+        labels = _parse_label_args(args.labels)
+        run = run_manifest(
+            manifest_path, labels=labels, redact_patterns=args.redact or None
+        )
     except RetraceError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
@@ -249,6 +279,20 @@ def cmd_list(args: argparse.Namespace) -> int:
     runs = list_runs(project_root)
     if args.status:
         runs = [run for run in runs if run.get("status") == args.status]
+    try:
+        label_filter = _parse_label_args(args.labels)
+    except RetraceError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    if label_filter:
+        runs = [
+            run
+            for run in runs
+            if all(
+                (run.get("labels") or {}).get(key) == value
+                for key, value in label_filter.items()
+            )
+        ]
     if args.limit is not None:
         runs = runs[: args.limit]
     if args.json:
@@ -277,6 +321,7 @@ def cmd_search(args: argparse.Namespace) -> int:
             args.query,
             status=args.status,
             since=args.since,
+            labels=_parse_label_args(args.labels),
             limit=args.limit,
             context=args.context,
         )
@@ -366,7 +411,15 @@ def cmd_diff(args: argparse.Namespace) -> int:
 def cmd_rerun(args: argparse.Namespace) -> int:
     try:
         project_root = _project_dir(args.project)
-        run = rerun_from(project_root, args.run_id, args.from_step)
+        labels = _parse_label_args(args.labels)
+        run = rerun_from(
+            project_root,
+            args.run_id,
+            args.from_step,
+            reason=args.reason,
+            labels=labels,
+            redact_patterns=args.redact or None,
+        )
     except RetraceError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
@@ -374,8 +427,83 @@ def cmd_rerun(args: argparse.Namespace) -> int:
     print(
         f"Rerun of: {run.get('rerun_of')} (from {run.get('rerun_from') or args.from_step})"
     )
+    if run.get("branch_reason"):
+        print(f"Branch reason: {run['branch_reason']}")
     print(f"Run directory: {run_directory(project_root, run)}")
     return 0 if run["status"] == "passed" else 1
+
+
+def cmd_branch(args: argparse.Namespace) -> int:
+    try:
+        project_root = _project_dir(args.project)
+        labels = _parse_label_args(args.labels)
+        run = branch_from(
+            project_root,
+            args.run_id,
+            reason=args.reason,
+            labels=labels,
+            redact_patterns=args.redact or None,
+        )
+    except RetraceError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    print_run_summary(run)
+    print(f"Branched from: {run.get('parent_run_id')}")
+    if run.get("branch_reason"):
+        print(f"Branch reason: {run['branch_reason']}")
+    print(f"Run directory: {run_directory(project_root, run)}")
+    return 0 if run["status"] == "passed" else 1
+
+
+def cmd_watch(args: argparse.Namespace) -> int:
+    manifest_path = Path(args.manifest)
+    try:
+        project_root, paths = watched_files(manifest_path, args.path)
+    except RetraceError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    print(
+        f"Watching {len(paths)} file(s) in {project_root} (Ctrl+C to stop)…",
+        flush=True,
+    )
+
+    def on_run(run: dict[str, Any], changed: list[str]) -> None:
+        if changed:
+            names = ", ".join(Path(item).name for item in changed[:5])
+            if len(changed) > 5:
+                names += f" 等 {len(changed)} 个文件"
+            print(f"\n[change] {names}", flush=True)
+        else:
+            print("\n[initial]", flush=True)
+        print_run_summary(run)
+        print(f"Run directory: {run_directory(project_root, run)}", flush=True)
+
+    try:
+        watch_manifest(
+            manifest_path,
+            extra_paths=args.path,
+            interval=args.interval,
+            run_immediately=args.run_immediately,
+            max_runs=args.max_runs,
+            on_run=on_run,
+        )
+    except KeyboardInterrupt:
+        print("\nStopped watching.")
+        return 0
+    except RetraceError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    return 0
+
+
+def cmd_completion(args: argparse.Namespace) -> int:
+    try:
+        script = completion_script(args.shell)
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    print(script, end="")
+    return 0
 
 
 def cmd_report(args: argparse.Namespace) -> int:
@@ -453,6 +581,22 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="print the plan without executing commands or writing a run",
     )
+    run_parser.add_argument(
+        "--label",
+        "--tag",
+        dest="labels",
+        action="append",
+        default=[],
+        metavar="KEY=VALUE",
+        help="attach a label/tag to this run (repeatable)",
+    )
+    run_parser.add_argument(
+        "--redact",
+        action="append",
+        default=[],
+        metavar="REGEX",
+        help="extra regex to redact from commands, manifests and logs (repeatable)",
+    )
     run_parser.set_defaults(func=cmd_run)
 
     list_parser = sub.add_parser("list", help="list recorded runs")
@@ -461,6 +605,14 @@ def build_parser() -> argparse.ArgumentParser:
         "--status", choices=("passed", "failed", "running"), help="filter by status"
     )
     list_parser.add_argument("--limit", type=int, help="maximum number of runs")
+    list_parser.add_argument(
+        "--label",
+        dest="labels",
+        action="append",
+        default=[],
+        metavar="KEY=VALUE",
+        help="only show runs with this label (repeatable)",
+    )
     list_parser.add_argument("--json", action="store_true", help="print JSON summaries")
     list_parser.set_defaults(func=cmd_list)
 
@@ -474,6 +626,14 @@ def build_parser() -> argparse.ArgumentParser:
     )
     search_parser.add_argument(
         "--since", help="only runs newer than 30m / 24h / 7d or an ISO date"
+    )
+    search_parser.add_argument(
+        "--label",
+        dest="labels",
+        action="append",
+        default=[],
+        metavar="KEY=VALUE",
+        help="only search runs with this label (repeatable)",
     )
     search_parser.add_argument("--limit", type=int, default=20, help="maximum results")
     search_parser.add_argument(
@@ -562,7 +722,88 @@ def build_parser() -> argparse.ArgumentParser:
         help="step id, or 1-based step number within the recorded run",
     )
     rerun_parser.add_argument("--project", default=".", help="project directory")
+    rerun_parser.add_argument("--reason", help="reason for this new attempt")
+    rerun_parser.add_argument(
+        "--label",
+        "--tag",
+        dest="labels",
+        action="append",
+        default=[],
+        metavar="KEY=VALUE",
+        help="add or override a label on the new attempt",
+    )
+    rerun_parser.add_argument(
+        "--redact",
+        action="append",
+        default=[],
+        metavar="REGEX",
+        help="extra regex to redact from saved data",
+    )
     rerun_parser.set_defaults(func=cmd_rerun)
+
+    branch_parser = sub.add_parser(
+        "branch", help="start a fresh attempt from a recorded run's manifest"
+    )
+    branch_parser.add_argument("run_id", help="recorded run id to branch from")
+    branch_parser.add_argument("--project", default=".", help="project directory")
+    branch_parser.add_argument("--reason", help="reason for this new attempt")
+    branch_parser.add_argument(
+        "--label",
+        "--tag",
+        dest="labels",
+        action="append",
+        default=[],
+        metavar="KEY=VALUE",
+        help="add or override a label on the new attempt",
+    )
+    branch_parser.add_argument(
+        "--redact",
+        action="append",
+        default=[],
+        metavar="REGEX",
+        help="extra regex to redact from saved data",
+    )
+    branch_parser.set_defaults(func=cmd_branch)
+
+    watch_parser = sub.add_parser(
+        "watch", help="rerun a manifest when watched files change"
+    )
+    watch_parser.add_argument(
+        "manifest", nargs="?", default="retrace.json", help="path to retrace.json"
+    )
+    watch_parser.add_argument(
+        "--path",
+        action="append",
+        default=[],
+        metavar="PATH",
+        help="extra file, directory or glob to watch (repeatable)",
+    )
+    watch_parser.add_argument(
+        "--interval",
+        type=float,
+        default=1.0,
+        help="polling interval in seconds (default: 1.0)",
+    )
+    watch_parser.add_argument(
+        "--run-immediately",
+        action="store_true",
+        help="run once before waiting for changes",
+    )
+    watch_parser.add_argument(
+        "--max-runs",
+        type=int,
+        default=None,
+        help="exit after N runs (useful for automation and tests)",
+    )
+    watch_parser.set_defaults(func=cmd_watch)
+
+    completion_parser = sub.add_parser(
+        "completion", help="print shell completion script"
+    )
+    completion_parser.add_argument(
+        "shell", choices=("bash", "zsh", "fish", "powershell")
+    )
+    completion_parser.set_defaults(func=cmd_completion)
 
     report_parser = sub.add_parser(
         "report", help="write a single-file offline HTML report"

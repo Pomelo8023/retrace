@@ -24,7 +24,7 @@ from pathlib import Path
 from typing import Any
 
 SCHEMA_VERSION = 1
-RETRACE_VERSION = "0.5.0"
+RETRACE_VERSION = "0.6.0"
 STATE_DIR = ".retrace"
 RUNS_DIR = "runs"
 RUN_FILE = "run.json"
@@ -32,6 +32,7 @@ MANIFEST_FILE = "retrace.json"
 
 _STEP_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 _RUN_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+_LABEL_KEY_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,39}$")
 
 
 class RetraceError(Exception):
@@ -111,6 +112,30 @@ def validate_output_pattern(pattern: str) -> None:
         raise RetraceError(f"output pattern must stay inside project root: {pattern}")
 
 
+def normalize_labels(raw: Any) -> dict[str, str]:
+    """Validate and normalize key=value labels used to annotate runs."""
+    if raw is None:
+        return {}
+    if not isinstance(raw, dict):
+        raise RetraceError("labels must be an object of key/value strings")
+    result: dict[str, str] = {}
+    for key, value in raw.items():
+        if not isinstance(key, str) or not _LABEL_KEY_RE.match(key):
+            raise RetraceError(
+                f"invalid label key {key!r}: use letters, digits, '.', '_' or '-' "
+                "(1-40 chars, starting with a letter or digit)"
+            )
+        if isinstance(value, bool) or not isinstance(value, (str, int, float)):
+            raise RetraceError(f"label {key!r} must have a string value")
+        text = str(value)
+        if not text or len(text) > 200 or "\n" in text or "\r" in text:
+            raise RetraceError(
+                f"label {key!r} value must be 1-200 characters on one line"
+            )
+        result[key] = text
+    return dict(sorted(result.items()))
+
+
 def validate_manifest(data: Any) -> None:
     if not isinstance(data, dict):
         raise RetraceError("manifest must be a JSON object")
@@ -124,6 +149,15 @@ def validate_manifest(data: Any) -> None:
         isinstance(item, str) for item in allowlist
     ):
         raise RetraceError("manifest.env_allowlist must be a list of strings")
+
+    if "labels" in data:
+        normalize_labels(data.get("labels"))
+
+    redact_patterns = data.get("redact", [])
+    if not isinstance(redact_patterns, list) or not all(
+        isinstance(item, str) and item.strip() for item in redact_patterns
+    ):
+        raise RetraceError("manifest.redact must be a list of non-empty regex strings")
 
     steps = data.get("steps")
     if not isinstance(steps, list) or not steps:
@@ -355,6 +389,9 @@ def run_manifest(
     start_at: int = 0,
     parent_run_id: str | None = None,
     rerun_from: str | None = None,
+    branch_reason: str | None = None,
+    labels: dict[str, str] | None = None,
+    redact_patterns: list[str] | None = None,
 ) -> dict[str, Any]:
     """Run a manifest and return the persisted run document.
 
@@ -378,6 +415,32 @@ def run_manifest(
     if start_at >= len(manifest["steps"]):
         raise RetraceError(f"start step index out of range: {start_at}")
 
+    from .redact import (
+        build_rules,
+        redact_file,
+        redact_manifest_file,
+        redact_text,
+    )
+
+    manifest_labels = (
+        manifest.get("labels") if isinstance(manifest.get("labels"), dict) else {}
+    )
+    merged_labels = normalize_labels({**manifest_labels, **(labels or {})})
+    reason_text: str | None = None
+    if branch_reason is not None:
+        if not isinstance(branch_reason, str) or not branch_reason.strip():
+            raise RetraceError("branch reason must be a non-empty string")
+        reason_text = branch_reason.strip()
+        if len(reason_text) > 500:
+            raise RetraceError("branch reason must be at most 500 characters")
+    patterns = list(manifest.get("redact") or []) + list(redact_patterns or [])
+    rules = build_rules(patterns)
+    stored_labels = {
+        key: redact_text(value, rules) for key, value in merged_labels.items()
+    }
+    if reason_text is not None:
+        reason_text = redact_text(reason_text, rules)
+
     ensure_state_gitignore(project_root)
     runs_root = project_root / STATE_DIR / RUNS_DIR
     try:
@@ -391,6 +454,9 @@ def run_manifest(
         steps_dir.mkdir(parents=True)
 
         shutil.copyfile(manifest_path.resolve(), run_dir / "manifest.json")
+        redact_manifest_file(
+            run_dir / "manifest.json", rules, redact_patterns=patterns or None
+        )
     except OSError as exc:
         raise RetraceError(f"cannot prepare run directory: {exc}") from exc
 
@@ -398,7 +464,7 @@ def run_manifest(
         "schema_version": SCHEMA_VERSION,
         "run_id": run_id,
         "retrace_version": RETRACE_VERSION,
-        "project": manifest["name"],
+        "project": redact_text(manifest["name"], rules),
         "manifest_path": manifest_path.name,
         "started_at": utc_now(),
         "ended_at": None,
@@ -407,11 +473,16 @@ def run_manifest(
         "environment": environment_summary(project_root, manifest),
         "steps": [],
     }
+    if stored_labels:
+        run["labels"] = stored_labels
     if parent_run_id is not None:
+        run["parent_run_id"] = parent_run_id
         run["rerun_of"] = parent_run_id
         run["rerun_from_index"] = start_at
     if rerun_from is not None:
         run["rerun_from"] = rerun_from
+    if reason_text is not None:
+        run["branch_reason"] = reason_text
     run_path = run_dir / RUN_FILE
     write_json(run_path, run)
 
@@ -442,12 +513,16 @@ def run_manifest(
             input_records, missing_inputs = collect_inputs(project_root, step)
             if missing_inputs:
                 error = "input not found: " + ", ".join(missing_inputs)
-                stderr_path.write_text(error + "\n", encoding="utf-8")
+                stderr_path.write_text(
+                    redact_text(error + "\n", rules), encoding="utf-8"
+                )
             else:
                 cwd = resolve_under(project_root, step.get("cwd", "."))
                 if not cwd.is_dir():
                     error = f"working directory not found: {step.get('cwd', '.')}"
-                    stderr_path.write_text(error + "\n", encoding="utf-8")
+                    stderr_path.write_text(
+                        redact_text(error + "\n", rules), encoding="utf-8"
+                    )
                 else:
                     timeout = step.get("timeout_seconds")
                     exit_code, error = _run_command(
@@ -462,14 +537,24 @@ def run_manifest(
         except RetraceError as exc:
             error = f"{error}; {exc}" if error else str(exc)
             if stderr_path.stat().st_size == 0:
-                stderr_path.write_text(error + "\n", encoding="utf-8")
+                stderr_path.write_text(
+                    redact_text(error + "\n", rules), encoding="utf-8"
+                )
             status = "failed"
 
+        try:
+            redact_file(stdout_path, rules)
+            redact_file(stderr_path, rules)
+        except RetraceError as exc:
+            error = f"{error}; {exc}" if error else str(exc)
+            status = "failed"
         duration_ms = int((time.monotonic() - started_clock) * 1000)
+        if error is not None:
+            error = redact_text(error, rules)
         step_record: dict[str, Any] = {
             "id": step_id,
             "index": index,
-            "command": step["run"],
+            "command": redact_text(step["run"], rules),
             "cwd": step.get("cwd", "."),
             "started_at": started_at,
             "ended_at": utc_now(),
@@ -617,6 +702,7 @@ def run_summary(run: dict[str, Any]) -> dict[str, Any]:
         "started_at": run.get("started_at"),
         "ended_at": run.get("ended_at"),
         "failed_step": run.get("failed_step"),
+        "labels": run.get("labels") or {},
         "step_count": len(steps),
         "duration_ms": sum(int(step.get("duration_ms", 0) or 0) for step in steps),
     }
@@ -751,6 +837,7 @@ def diff_runs(
             "status": run.get("status"),
             "retrace_version": run.get("retrace_version"),
             "started_at": run.get("started_at"),
+            "labels": run.get("labels") or {},
             "step_count": len(run.get("steps", [])),
         }
 
@@ -763,6 +850,18 @@ def diff_runs(
     environment_changes = _environment_changes(
         left.get("environment") or {}, right.get("environment") or {}
     )
+    left_labels = left.get("labels") if isinstance(left.get("labels"), dict) else {}
+    right_labels = right.get("labels") if isinstance(right.get("labels"), dict) else {}
+    label_changes: list[dict[str, Any]] = []
+    for key in sorted(set(left_labels) | set(right_labels)):
+        if left_labels.get(key) != right_labels.get(key):
+            label_changes.append(
+                {
+                    "key": key,
+                    "left": left_labels.get(key),
+                    "right": right_labels.get(key),
+                }
+            )
 
     left_list = [
         step
@@ -859,6 +958,7 @@ def diff_runs(
         "right": summary(right),
         "identical": identical,
         "run_changes": run_changes,
+        "label_changes": label_changes,
         "environment_changes": environment_changes,
         "steps": {
             "added": added,
@@ -871,7 +971,13 @@ def diff_runs(
 
 
 def rerun_from(
-    project_root: Path | str, run_id: str, from_step: str | int
+    project_root: Path | str,
+    run_id: str,
+    from_step: str | int,
+    *,
+    reason: str | None = None,
+    labels: dict[str, str] | None = None,
+    redact_patterns: list[str] | None = None,
 ) -> dict[str, Any]:
     """Re-execute a run's manifest from a recorded step, using its saved manifest."""
     root = Path(project_root).expanduser().resolve()
@@ -911,12 +1017,46 @@ def rerun_from(
     manifest_path = run_directory(root, run) / "manifest.json"
     if not manifest_path.is_file():
         raise RetraceError(f"manifest copy not found for run {run_id}: {manifest_path}")
+    parent_labels = run.get("labels") if isinstance(run.get("labels"), dict) else {}
     return run_manifest(
         manifest_path,
         project_root=root,
         start_at=manifest_index,
         parent_run_id=run_id,
         rerun_from=str(step.get("id")),
+        branch_reason=reason,
+        labels={**parent_labels, **(labels or {})},
+        redact_patterns=redact_patterns,
+    )
+
+
+def branch_from(
+    project_root: Path | str,
+    run_id: str,
+    *,
+    reason: str | None = None,
+    labels: dict[str, str] | None = None,
+    redact_patterns: list[str] | None = None,
+) -> dict[str, Any]:
+    """Start a fresh attempt using a recorded run's saved manifest and labels."""
+    root = Path(project_root).expanduser().resolve()
+    if not root.is_dir():
+        raise RetraceError(f"project directory not found: {root}")
+    parent = load_run(root, run_id)
+    manifest_path = run_directory(root, parent) / "manifest.json"
+    if not manifest_path.is_file():
+        raise RetraceError(f"manifest copy not found for run {run_id}: {manifest_path}")
+    parent_labels = (
+        parent.get("labels") if isinstance(parent.get("labels"), dict) else {}
+    )
+    return run_manifest(
+        manifest_path,
+        project_root=root,
+        start_at=0,
+        parent_run_id=run_id,
+        branch_reason=reason,
+        labels={**parent_labels, **(labels or {})},
+        redact_patterns=redact_patterns,
     )
 
 
@@ -985,6 +1125,7 @@ def run_directory(project_root: Path | str, run: dict[str, Any]) -> Path:
 __all__ = [
     "RETRACE_VERSION",
     "RetraceError",
+    "branch_from",
     "diff_runs",
     "ensure_state_gitignore",
     "environment_summary",
@@ -993,6 +1134,7 @@ __all__ = [
     "list_runs",
     "load_manifest",
     "load_run",
+    "normalize_labels",
     "prune_runs",
     "rerun_from",
     "run_directory",

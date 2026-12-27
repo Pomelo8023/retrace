@@ -89,14 +89,17 @@ A Chinese-first desktop console, responsive record viewer and mobile read-only v
 | :--- | :--- |
 | **Beginner desktop app** | Double-click `Retrace.exe` for the Chinese console: bundled demo runs, a form to run multi-step tasks without a terminal, open an existing project folder, and one-click read-only mobile access. |
 | **Record & trace** | `retrace run` executes steps in order and stops on first failure; records command, duration, exit code, stdout/stderr, declared inputs/outputs and SHA-256 under `.retrace/runs/<run-id>/`. |
-| **Compare & rerun** | `retrace diff` compares two runs semantically; `retrace rerun --from` resumes from a chosen step and records rerun provenance; `retrace export` zips an entire run. |
+| **Compare & rerun** | The viewer now has an in-page **对比** dialog for side-by-side run comparison; `retrace diff` compares two runs semantically; `retrace rerun --from` resumes from a chosen step; `retrace export` zips a run. |
+| **Labels & branches** | `retrace run --label KEY=VALUE` tags runs; `retrace branch <run-id> --reason "..."` forks a new run with inherited labels plus `parent_run_id` / `branch_reason`; `retrace list/search --label` filters; `diff` reports `label_changes`. |
+| **Log redaction** | Common secret shapes (GitHub/AWS/Slack/OpenAI-style tokens, `Bearer`, URL credentials and `password=` / `token=` / `secret=` assignments) are replaced with `[REDACTED]`; add custom regexes via `--redact` or manifest `"redact"`. Commands, stdout/stderr, errors, `run.json` and the saved `manifest.json` are scrubbed. |
+| **Watch & completion** | `retrace watch retrace.json` polls the manifest, declared step `inputs` and `--path` files and reruns on change; `retrace completion bash\|zsh\|fish\|powershell` prints shell completions. |
 | **Local Trace Viewer** | `retrace ui` serves a local read-only viewer: dark glass UI, search/status filters, summary cards, step timeline, logs/hashes/raw records, ZIP export, 5-second silent refresh, and keyboard shortcuts. |
 | **Offline HTML report** | `retrace report` writes a single HTML file with run records and stdout/stderr logs embedded; no server or network needed, easy to attach to an issue or send to a teammate. |
 | **Local-first & zero deps** | Runs on the Python 3.9+ standard library only; state stays in `.retrace/` inside your project and is never uploaded. |
 | **Read-only by design** | The viewer exposes `GET` endpoints only and binds `127.0.0.1` by default; log paths are contained in the run directory, capped at 2 MiB per stream, with CSP, `nosniff`, `X-Frame-Options: DENY` and other safety headers. |
 
 > [!NOTE]
-> **Scope**: v0.4 targets linear shell steps and cron jobs, stopping on first failure. It is not a DAG workflow platform: no parallel scheduling, container isolation, accounts, or SaaS. Reruns are a convenience, not a hermetic replay — they do not restore missing inputs or undo side effects.
+> **Scope**: v0.6 targets linear shell steps and cron jobs, stopping on first failure. It is not a DAG workflow platform: no parallel scheduling, container isolation, accounts, or SaaS. Reruns and branches are a convenience, not a hermetic replay — they do not restore missing inputs or undo side effects. Redaction happens after each step process exits; it is not a sandbox during execution, so do not rely on it for highly sensitive credentials.
 
 ---
 
@@ -152,6 +155,10 @@ python3 -m retrace list --project examples/hello --status passed --limit 5
 python3 -m retrace run examples/hello/retrace.json --dry-run
 python3 -m retrace search "hello" --project examples/hello --since 7d
 python3 -m retrace prune --project examples/hello --keep 20 --dry-run
+python3 -m retrace run examples/hello/retrace.json --label stage=first --tag team=core
+python3 -m retrace list --project examples/hello --label stage=first
+python3 -m retrace watch examples/hello/retrace.json --interval 2 --run-immediately
+python3 -m retrace completion bash > ~/.retrace-completion.bash
 python3 -m retrace ui --project examples/hello
 ```
 
@@ -182,6 +189,39 @@ python3 -m retrace diff "$RUN_B" "$RUN_A" --project examples/hello || true
 python3 -m retrace rerun "$RUN_A" --from summarize --project examples/hello
 python3 -m retrace report "$RUN_A" --project examples/hello -o retrace-report.html
 ```
+
+### Labels, branches and viewer comparison
+
+```bash
+retrace run retrace.json --label stage=first --tag team=core
+retrace branch <run-id> --reason "try a safer flag" --label stage=second
+retrace list --label stage=second
+retrace search "error" --label env=dev
+retrace diff <left-run-id> <right-run-id>
+```
+
+Manifest-level labels are supported via top-level `"labels": {"env": "dev"}`. Branch runs record `parent_run_id`, `branch_reason` and inherited labels; `rerun` also accepts `--reason` and `--label/--tag`. Label differences appear in `label_changes` without affecting semantic `identical` status.
+
+### Log redaction
+
+```bash
+retrace run retrace.json --redact "CUSTOM_[A-Z0-9]{16}"
+```
+
+Or put `"redact": ["CUSTOM_[A-Z0-9]{16}"]` at the top level of `retrace.json`. Redaction applies to commands, stdout/stderr logs, errors, `run.json` and the saved manifest copy. **Boundary**: scrubbing happens after a step exits (the log file is briefly raw while the command runs), and rerun/branch reuse the scrubbed saved manifest, so rerunning a command that embedded a secret will see `[REDACTED]` there. Treat this as protection against accidental commits/shares, not a secrets vault.
+
+### Watch and shell completion
+
+```bash
+retrace watch retrace.json --interval 2 --run-immediately
+retrace watch retrace.json --path src --path config.toml
+retrace completion bash >> ~/.bashrc
+retrace completion zsh >> ~/.zshrc
+retrace completion fish > ~/.config/fish/completions/retrace.fish
+retrace completion powershell | Out-File -Append $PROFILE
+```
+
+`watch` ignores `.git/`, `.retrace/`, `.venv/`, `node_modules/` and similar folders; `--max-runs N` is handy for scripted runs, Ctrl+C exits.
 
 Minimal `retrace.json`:
 
@@ -222,13 +262,13 @@ Open the [latest GitHub Release](https://github.com/Pomelo8023/retrace/releases/
 
 Open the [latest GitHub Release](https://github.com/Pomelo8023/retrace/releases/latest) and grab:
 
-- `retrace_local-0.5.0-py3-none-any.whl` — installable wheel
-- `retrace_local-0.5.0.tar.gz` — source archive
+- `retrace_local-0.6.0-py3-none-any.whl` — installable wheel
+- `retrace_local-0.6.0.tar.gz` — source archive
 
 Install and verify:
 
 ```bash
-python3 -m pip install retrace_local-0.5.0-py3-none-any.whl
+python3 -m pip install retrace_local-0.6.0-py3-none-any.whl
 retrace --version
 retrace init ./demo
 retrace run ./demo/retrace.json
@@ -305,7 +345,7 @@ Yes: `retrace rerun <run-id> --from <step-id-or-1-based-number>` reuses the save
 
 <br>
 
-Retrace does not redact automatically. Logs, commands and offline reports may contain raw output. `env_allowlist` records only presence and the SHA-256 of a variable's value, but low-entropy values can still be guessed — **never put secrets there**. Review run directories and `report.html` before sharing; filter output in your script if you need strict redaction.
+Since v0.6.0 Retrace ships built-in redaction for common token/password patterns, plus custom rules via `--redact` or manifest `"redact"`. It runs after each step exits and covers commands, stdout/stderr, errors, `run.json` and the saved manifest, but it is not a sandbox or a secrets vault — logs are briefly raw while the command runs, and unusual secret formats need your own regex. `env_allowlist` records only presence and SHA-256 of values (low-entropy values can be guessed) — **never put secrets there**. Review run directories and `report.html` before sharing.
 
 </details>
 

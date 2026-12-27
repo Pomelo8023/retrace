@@ -572,6 +572,24 @@
       font-size: 10px;
       font-family: var(--mono);
     }
+    .run-labels { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+    .run-label {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      max-width: 320px;
+      padding: 4px 9px;
+      border: 1px solid rgba(167, 139, 250, 0.22);
+      border-radius: 999px;
+      background: rgba(167, 139, 250, 0.08);
+      color: #ddd6fe;
+      font-size: 10px;
+      font-family: var(--mono);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .run-label b { color: var(--muted); font-weight: 600; }
     .dot-sep { color: var(--faint); }
     .copy-mini {
       display: inline-flex;
@@ -955,6 +973,99 @@
       animation: spin 0.8s linear infinite;
     }
 
+    .diff-dialog {
+      width: min(920px, calc(100vw - 28px));
+      max-height: 86vh;
+      padding: 0;
+      border: 1px solid var(--border-strong);
+      border-radius: 20px;
+      background: rgba(10, 15, 26, 0.95);
+      color: var(--text);
+      box-shadow: 0 30px 90px rgba(0, 0, 0, 0.55);
+      -webkit-backdrop-filter: blur(24px);
+      backdrop-filter: blur(24px);
+      overflow: hidden;
+    }
+    .diff-dialog::backdrop {
+      background: rgba(2, 6, 15, 0.62);
+      -webkit-backdrop-filter: blur(8px);
+      backdrop-filter: blur(8px);
+    }
+    .diff-shell { display: flex; flex-direction: column; max-height: 86vh; }
+    .diff-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 16px 18px 12px;
+      border-bottom: 1px solid var(--border);
+      flex-wrap: wrap;
+    }
+    .diff-head h2 { margin: 0; font-size: 16px; letter-spacing: -0.02em; }
+    .diff-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+    .diff-select {
+      max-width: 220px;
+      height: 32px;
+      padding: 0 9px;
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      background: rgba(255, 255, 255, 0.05);
+      color: var(--text);
+      font-family: var(--mono);
+      font-size: 10.5px;
+    }
+    .diff-select option { background: #111827; color: #e5edf8; }
+    .diff-body { padding: 16px 18px 20px; overflow: auto; }
+    .diff-summary {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 11px 13px;
+      margin-bottom: 14px;
+      border-radius: 13px;
+      border: 1px solid var(--border);
+      background: rgba(255, 255, 255, 0.035);
+      font-size: 12px;
+    }
+    .diff-summary.ok { border-color: rgba(52, 211, 153, 0.28); background: rgba(52, 211, 153, 0.08); color: #a7f3d0; }
+    .diff-summary.changed { border-color: rgba(251, 191, 36, 0.28); background: rgba(251, 191, 36, 0.07); color: #fde68a; }
+    .diff-section { margin-top: 14px; }
+    .diff-section h3 { margin: 0 0 8px; font-size: 10px; color: var(--faint); letter-spacing: 0.14em; text-transform: uppercase; }
+    .diff-card {
+      padding: 11px 12px;
+      margin-bottom: 8px;
+      border-radius: 13px;
+      border: 1px solid var(--border);
+      background: rgba(255, 255, 255, 0.028);
+    }
+    .diff-card-title { margin-bottom: 7px; font-size: 11.5px; font-weight: 650; color: #e8eef7; }
+    .diff-artifact-note { margin-top: 6px; color: #93c5fd; font-size: 10px; font-family: var(--mono); }
+    .diff-row {
+      display: grid;
+      grid-template-columns: 110px minmax(0, 1fr) minmax(0, 1fr);
+      gap: 8px;
+      padding: 5px 0;
+      border-top: 1px dashed rgba(255, 255, 255, 0.06);
+      font-size: 10.5px;
+      line-height: 1.5;
+    }
+    .diff-row:first-of-type { border-top: none; }
+    .diff-field { color: var(--faint); font-family: var(--mono); }
+    .diff-val {
+      padding: 4px 7px;
+      border-radius: 7px;
+      background: rgba(255, 255, 255, 0.03);
+      color: #cbd5e1;
+      font-family: var(--mono);
+      font-size: 10px;
+      overflow-wrap: anywhere;
+      white-space: pre-wrap;
+    }
+    .diff-val.right { background: rgba(125, 211, 252, 0.065); color: #dbeafe; }
+    .diff-chip-list { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; list-style: none; }
+    .diff-chip-list li { padding: 4px 8px; border-radius: 999px; background: rgba(255, 255, 255, 0.04); border: 1px solid var(--border); font-family: var(--mono); font-size: 10px; }
+    .diff-empty { padding: 28px 12px; text-align: center; color: var(--muted); font-size: 12px; }
+    .diff-close { border: none; background: none; color: var(--accent); cursor: pointer; font-size: 11px; padding: 4px; }
     .toast {
       position: fixed;
       left: 50%;
@@ -1008,6 +1119,12 @@
       .detail-title { font-size: 15px; }
       .crumb-id { display: none; }
       .live-btn { padding: 0 9px; }
+      .diff-head { padding: 14px 14px 10px; }
+      .diff-body { padding: 12px 14px 16px; }
+      .diff-controls { width: 100%; }
+      .diff-select { max-width: 100%; flex: 1 1 100%; }
+      .diff-row { grid-template-columns: 1fr; gap: 4px; }
+      .diff-field { padding-top: 2px; }
     }
     @media (max-width: 380px) {
       .summary-grid { grid-template-columns: 1fr; }
@@ -1064,7 +1181,7 @@
       <div class="run-list" id="runList" aria-live="polite"></div>
       <div class="sidebar-foot">
         <span class="local-badge">本地只读</span>
-        <span id="versionText">v0.5.0 · 仅本机</span>
+        <span id="versionText">v0.6.0 · 仅本机</span>
       </div>
     </aside>
 
@@ -1082,6 +1199,7 @@
     </main>
   </div>
 
+  <dialog class="diff-dialog" id="diffDialog" aria-label="运行对比"></dialog>
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
   <script>
@@ -1090,7 +1208,7 @@
       runs: [],
       health: null,
       projectName: '当前项目',
-      retraceVersion: '0.5.0',
+      retraceVersion: '0.6.0',
       selectedRunId: null,
       run: null,
       selectedStep: 0,
@@ -1105,6 +1223,7 @@
       autoRefresh: !STATIC_DATA && localStorage.getItem('retrace.autoRefresh') !== '0',
       runRequestId: 0,
       lastUpdated: null,
+      diff: { left: '', right: '', data: null, loading: false, error: null, requestId: 0 },
     };
 
     const $ = (selector, root = document) => root.querySelector(selector);
@@ -1346,6 +1465,12 @@
       return `<div class="summary-card"><div class="summary-label">${esc(label)}</div><div class="summary-value">${esc(value)}</div><div class="summary-sub">${esc(sub)}</div></div>`;
     }
 
+    function runLabelsHTML(run) {
+      const labels = run && run.labels && typeof run.labels === 'object' ? Object.entries(run.labels) : [];
+      if (!labels.length) return '';
+      return `<div class="run-labels">${labels.map(([key, value]) => `<span class="run-label"><b>${esc(key)}</b>${esc(value)}</span>`).join('')}</div>`;
+    }
+
     function runViewHTML(run) {
       const steps = Array.isArray(run.steps) ? run.steps : [];
       const passed = steps.filter((step) => step.status === 'passed').length;
@@ -1365,13 +1490,18 @@
               <span class="dot-sep">·</span>
               <span>${esc(run.manifest_path || 'retrace.json')}</span>
             </div>
-            ${run.rerun_of ? `<div class="rerun-note">${icon('refresh')} 重跑自 ${esc(run.rerun_of)}${run.rerun_from ? ` · 从 ${esc(run.rerun_from)} 开始` : ''}</div>` : ''}
+            ${run.parent_run_id
+              ? `<div class="rerun-note">${icon('layers')} 派生自 ${esc(run.parent_run_id)}${run.branch_reason ? ` · ${esc(run.branch_reason)}` : ''}${run.rerun_from ? ` · 从 ${esc(run.rerun_from)} 开始` : ''}</div>`
+              : run.rerun_of ? `<div class="rerun-note">${icon('refresh')} 重跑自 ${esc(run.rerun_of)}${run.rerun_from ? ` · 从 ${esc(run.rerun_from)} 开始` : ''}</div>` : ''}
+            ${run.branch_reason && !run.parent_run_id ? `<div class="rerun-note">${icon('layers')} 分支原因：${esc(run.branch_reason)}</div>` : ''}
+            ${runLabelsHTML(run)}
           </div>
           <div class="run-actions">
             ${statusBadge(run.status)}
             ${STATIC_DATA
               ? `<span class="btn btn-ghost" title="离线报告不可导出 ZIP">${icon('download')} 离线报告</span>`
-              : `<a class="btn btn-ghost" href="/api/runs/${encodeURIComponent(run.run_id)}/export" download>${icon('download')} 导出 ZIP</a>`}
+              : `<button class="btn btn-ghost" data-action="open-diff" type="button" ${state.runs.length < 2 ? 'disabled title="至少需要两次运行"' : ''}>${icon('layers')} 对比</button>
+                 <a class="btn btn-ghost" href="/api/runs/${encodeURIComponent(run.run_id)}/export" download>${icon('download')} 导出 ZIP</a>`}
           </div>
         </div>
         <div class="summary-grid">
@@ -1741,9 +1871,211 @@
       copyText(entry.text || '');
     }
 
+    function diffSideText(field, value) {
+      if (value === null || value === undefined || value === '') return '—';
+      if (typeof value === 'object') {
+        if (Object.prototype.hasOwnProperty.call(value, 'exists')) {
+          if (!value.exists) return '不存在';
+          const digest = value.sha256 ? ` · sha256 ${String(value.sha256).slice(0, 12)}…` : '';
+          return `${value.size ?? 0} B${digest}`;
+        }
+        const bits = [];
+        if (value.path) bits.push(value.path);
+        if (typeof value.size === 'number') bits.push(`${value.size} B`);
+        if (value.sha256) bits.push(`sha256 ${String(value.sha256).slice(0, 12)}…`);
+        if (bits.length) return bits.join(' · ');
+        return JSON.stringify(value);
+      }
+      if (field === 'command' || field === 'run') return String(value);
+      return String(value);
+    }
+
+    function diffRowHTML(field, left, right) {
+      return `<div class="diff-row"><span class="diff-field">${esc(field)}</span><span class="diff-val">${esc(diffSideText(field, left))}</span><span class="diff-val right">${esc(diffSideText(field, right))}</span></div>`;
+    }
+
+    function diffOptionHTML(run, selected) {
+      const label = `${run.run_id} · ${statusLabel(run.status)} · ${run.project || '未命名任务'}`;
+      return `<option value="${esc(run.run_id)}" ${selected === run.run_id ? 'selected' : ''}>${esc(label)}</option>`;
+    }
+
+    function diffResultHTML(diff) {
+      const steps = diff.steps || {};
+      const parts = [];
+      const summaryText = diff.identical ? '两次运行语义一致（仅耗时可能不同）' : '两次运行存在差异';
+      parts.push(`<div class="diff-summary ${diff.identical ? 'ok' : 'changed'}">${icon(diff.identical ? 'layers' : 'alert')}<span>${summaryText}</span></div>`);
+      if ((diff.label_changes || []).length) {
+        parts.push(`<div class="diff-section"><h3>标签变化</h3>${diff.label_changes.map((change) => `
+          <div class="diff-card"><div class="diff-card-title">${esc(change.key)}</div>
+          ${diffRowHTML('value', change.left, change.right)}
+          </div>`).join('')}</div>`);
+      }
+      if ((diff.run_changes || []).length) {
+        parts.push(`<div class="diff-section"><h3>运行信息变化</h3>${diff.run_changes.map((change) => `
+          <div class="diff-card"><div class="diff-card-title">${esc(change.field)}</div>
+          ${diffRowHTML(change.field, change.left, change.right)}
+          </div>`).join('')}</div>`);
+      }
+      if ((diff.environment_changes || []).length) {
+        parts.push(`<div class="diff-section"><h3>环境变化</h3>${diff.environment_changes.map((change) => `
+          <div class="diff-card"><div class="diff-card-title">${esc(change.field)}</div>
+          ${diffRowHTML('environment', change.left, change.right)}
+          </div>`).join('')}</div>`);
+      }
+      const added = steps.added || [];
+      const removed = steps.removed || [];
+      if (added.length || removed.length) {
+        parts.push(`<div class="diff-section"><h3>步骤增减</h3><ul class="diff-chip-list">
+          ${added.map((id) => `<li>+ ${esc(id)}</li>`).join('')}
+          ${removed.map((id) => `<li>- ${esc(id)}</li>`).join('')}
+        </ul></div>`);
+      }
+      const changed = steps.changed || [];
+      if (changed.length) {
+        parts.push(`<div class="diff-section"><h3>步骤差异</h3>${changed.map((step) => {
+          const rows = (step.changes || []).map((change) => {
+            if (change.field === 'input' || change.field === 'output') {
+              const kindLabel = change.kind === 'added' ? '新增' : change.kind === 'removed' ? '移除' : '变更';
+              const row = diffRowHTML(change.field, change.left, change.right);
+              return `<div class="diff-artifact-note">${kindLabel} ${esc(change.path || '')}</div>${row}`;
+            }
+            return diffRowHTML(change.field, change.left, change.right);
+          }).join('');
+          return `<div class="diff-card"><div class="diff-card-title">步骤 ${esc(step.id)}</div>${rows}</div>`;
+        }).join('')}</div>`);
+      }
+      const unchanged = steps.unchanged || [];
+      const timing = steps.timing || [];
+      if (unchanged.length) {
+        parts.push(`<div class="diff-section"><h3>未变化的步骤</h3><ul class="diff-chip-list">${unchanged.map((id) => `<li>${esc(id)}</li>`).join('')}</ul></div>`);
+      }
+      if (timing.length) {
+        parts.push(`<div class="diff-section"><h3>耗时变化（不影响一致性）</h3>${timing.map((item) => `
+          <div class="diff-card"><div class="diff-card-title">步骤 ${esc(item.id)}</div>
+          <div class="diff-row"><span class="diff-field">duration</span><span class="diff-val">${esc(formatDuration(item.left_ms))}</span><span class="diff-val right">${esc(formatDuration(item.right_ms))} (${item.delta_ms >= 0 ? '+' : ''}${esc(item.delta_ms)}ms)</span></div>
+          </div>`).join('')}</div>`);
+      }
+      if (!parts.length) parts.push('<div class="diff-empty">没有可显示的差异</div>');
+      return parts.join('');
+    }
+
+    function renderDiffDialog() {
+      const dialog = $('#diffDialog');
+      if (!dialog) return;
+      const d = state.diff;
+      const leftOptions = state.runs.map((run) => diffOptionHTML(run, d.left)).join('');
+      const rightOptions = state.runs.map((run) => diffOptionHTML(run, d.right)).join('');
+      let body = '';
+      if (d.loading) body = '<div class="diff-empty">正在对比两次运行…</div>';
+      else if (d.error) body = `<div class="alert error">${icon('alert')}<span>${esc(d.error)}</span></div>`;
+      else if (!d.data) body = '<div class="diff-empty">选择“基准运行”和“对比运行”后点击开始对比</div>';
+      else body = diffResultHTML(d.data);
+      dialog.innerHTML = `<div class="diff-shell">
+        <div class="diff-head">
+          <h2>运行对比</h2>
+          <div class="diff-controls">
+            <select class="diff-select" data-diff-side="left" aria-label="基准运行">${leftOptions}</select>
+            <span class="dot-sep">→</span>
+            <select class="diff-select" data-diff-side="right" aria-label="对比运行">${rightOptions}</select>
+            <button class="btn btn-primary btn-sm" data-action="run-diff" type="button">开始对比</button>
+            <button class="diff-close" data-action="close-diff" type="button">关闭</button>
+          </div>
+        </div>
+        <div class="diff-body">${body}</div>
+      </div>`;
+    }
+
+    function openDiffDialog() {
+      const current = state.run;
+      if (!current || state.runs.length < 2) {
+        toast('至少需要两次运行才能对比');
+        return;
+      }
+      const index = state.runs.findIndex((run) => run.run_id === current.run_id);
+      const previous = state.runs[index + 1] || state.runs.find((run) => run.run_id !== current.run_id);
+      state.diff = {
+        left: previous ? previous.run_id : current.run_id,
+        right: current.run_id,
+        data: null,
+        loading: false,
+        error: null,
+        requestId: state.diff.requestId + 1,
+      };
+      const dialog = $('#diffDialog');
+      if (dialog && !dialog.open) dialog.showModal();
+      renderDiffDialog();
+      if (state.diff.left && state.diff.right && state.diff.left !== state.diff.right) loadDiff();
+    }
+
+    async function loadDiff() {
+      const d = state.diff;
+      if (!d.left || !d.right) {
+        d.error = '请选择两次运行';
+        d.data = null;
+        renderDiffDialog();
+        return;
+      }
+      if (d.left === d.right) {
+        d.error = '请选择两次不同的运行';
+        d.data = null;
+        renderDiffDialog();
+        return;
+      }
+      const requestId = ++d.requestId;
+      d.loading = true;
+      d.error = null;
+      renderDiffDialog();
+      try {
+        const data = await fetchJSON(`/api/runs/${encodeURIComponent(d.left)}/diff/${encodeURIComponent(d.right)}`);
+        if (requestId !== d.requestId) return;
+        d.data = data;
+        d.loading = false;
+        renderDiffDialog();
+      } catch (error) {
+        if (requestId !== d.requestId) return;
+        d.loading = false;
+        d.error = error.message;
+        renderDiffDialog();
+      }
+    }
+
+    function handleDiffChange(event) {
+      const select = event.target instanceof Element ? event.target.closest('[data-diff-side]') : null;
+      if (!select) return;
+      state.diff[select.dataset.diffSide] = select.value;
+      state.diff.data = null;
+      state.diff.error = null;
+      state.diff.loading = false;
+      state.diff.requestId += 1;
+      renderDiffDialog();
+    }
+
     function handleClick(event) {
       const target = event.target instanceof Element ? event.target : null;
       if (!target) return;
+
+      const actionButton = target.closest('[data-action]');
+      if (actionButton) {
+        const action = actionButton.dataset.action;
+        if (action === 'open-diff') {
+          openDiffDialog();
+          return;
+        }
+        if (action === 'close-diff') {
+          const dialog = $('#diffDialog');
+          if (dialog && dialog.open) dialog.close();
+          state.diff.data = null;
+          return;
+        }
+        if (action === 'run-diff') {
+          loadDiff();
+          return;
+        }
+        if (action === 'retry') {
+          refreshAll();
+          return;
+        }
+      }
 
       const filterButton = target.closest('[data-filter]');
       if (filterButton) {
@@ -1797,10 +2129,6 @@
         return;
       }
 
-      const retryButton = target.closest('[data-action="retry"]');
-      if (retryButton) {
-        refreshAll();
-      }
     }
 
     function handleKeydown(event) {
@@ -1832,6 +2160,9 @@
         if (state.autoRefresh) refreshAll({ silent: true });
       });
       document.addEventListener('click', handleClick);
+      document.addEventListener('change', handleDiffChange);
+      const diffDialog = $('#diffDialog');
+      if (diffDialog) diffDialog.addEventListener('close', () => { state.diff.data = null; });
       window.addEventListener('hashchange', handleHashChange);
       window.addEventListener('keydown', handleKeydown);
 

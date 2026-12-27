@@ -132,7 +132,10 @@
 | :--- | :--- |
 | **小白桌面版** | 双击 `Retrace.exe` 打开中文控制台；内置 3 次示例运行；不用命令行就能填写多步骤任务并运行；可打开已有项目文件夹；一键开启手机只读访问。 |
 | **记录与追溯** | `retrace run` 按顺序执行步骤，失败即停；记录命令、耗时、退出码、stdout/stderr、声明的输入输出与 SHA-256，状态保存在 `.retrace/runs/<run-id>/`。 |
-| **对比与重跑** | `retrace diff` 语义比较两次运行；`retrace rerun --from` 从指定步骤继续重跑，并记录重跑来源；`retrace export` 把整次运行打包成 zip。 |
+| **对比与重跑** | 查看器内点击 **对比** 直接打开双运行对比页（标签变化、步骤增减、命令与日志摘要差异）；`retrace diff` 语义比较两次运行；`retrace rerun --from` 从指定步骤继续重跑，并记录重跑来源；`retrace export` 把整次运行打包成 zip。 |
+| **标签与分支** | `retrace run --label KEY=VALUE`（或 `--tag`）给运行打标签；`retrace branch <run-id> --reason "..."` 从任意运行派生一次新运行并继承标签，记录 `parent_run_id` 与 `branch_reason`；`retrace list/search --label` 按标签过滤；`diff` 单独列出标签变化。 |
+| **日志脱敏** | 默认对 GitHub / AWS / Slack / OpenAI 风格令牌、`Bearer`、URL 账号密码与 `password=/token=/secret=` 等赋值自动替换为 `[REDACTED]`；可用 `--redact <正则>` 或 manifest 的 `"redact"` 增加规则；写入运行记录的命令、stdout/stderr、错误、`run.json` 与保存的 `manifest.json` 都会脱敏。 |
+| **自动重跑与补全** | `retrace watch retrace.json` 轮询监听 manifest、步骤 `inputs` 与 `--path` 文件，变化后自动重跑；`retrace completion bash\|zsh\|fish\|powershell` 输出对应 shell 的补全脚本。 |
 | **搜索与整理** | `retrace search` 在运行 ID、命令、stdout、stderr 里全文搜索（可按状态 / 时间过滤、输出 JSON）；`retrace list --status/--limit/--json` 快速筛选；`retrace prune --keep N` 清理旧运行；`retrace run --dry-run` 只打印执行计划，不运行任何命令。 |
 | **AI Agent 只读接口** | `retrace mcp --project .` 通过标准输入输出提供 MCP 工具：列出运行、读取详情、对比两次运行、搜索日志；只读、不会执行命令，可直接配置到 Claude Code / Cursor / Codex 等支持 MCP 的客户端。 |
 | **本地中文查看器** | 深色玻璃拟态、中文界面：运行搜索/状态筛选、摘要卡、步骤时间线、日志/哈希/原始记录、ZIP 导出、5 秒静默刷新与键盘快捷键。 |
@@ -141,7 +144,7 @@
 | **只读与最小暴露面** | 运行记录查看器只有 `GET` 接口，默认监听 `127.0.0.1`；桌面控制 API 只监听本机并用随机令牌校验；日志路径限制在运行目录内，单次上限 2 MiB，并带 CSP、`nosniff`、`X-Frame-Options: DENY` 等安全头。 |
 
 > [!NOTE]
-> **适用范围**：v0.5 面向线性 shell 步骤和 cron 任务，任一步失败即停止。它不是 DAG 工作流平台，不做并行调度、容器隔离、账号体系或 SaaS；重跑是便捷重跑，不会恢复缺失输入，也不会撤销副作用。
+> **适用范围**：v0.6 面向线性 shell 步骤和 cron 任务，任一步失败即停止。它不是 DAG 工作流平台，不做并行调度、容器隔离、账号体系或 SaaS；重跑/分支是便捷重跑，不会恢复缺失输入，也不会撤销副作用。脱敏在命令结束后写回日志，执行期间不是隔离沙箱，请勿依赖它保护高敏感凭据。
 
 ---
 
@@ -160,6 +163,10 @@ python3 -m retrace list --project examples/hello --status passed --limit 5
 python3 -m retrace run examples/hello/retrace.json --dry-run
 python3 -m retrace search "hello" --project examples/hello --since 7d
 python3 -m retrace prune --project examples/hello --keep 20 --dry-run
+python3 -m retrace run examples/hello/retrace.json --label stage=first --tag team=core
+python3 -m retrace list --project examples/hello --label stage=first
+python3 -m retrace watch examples/hello/retrace.json --interval 2 --run-immediately
+python3 -m retrace completion bash > ~/.retrace-completion.bash
 python3 -m retrace ui --project examples/hello
 ```
 
@@ -176,9 +183,56 @@ RUN_A=$(python3 -m retrace list --project examples/hello | awk 'NR==2 {print $1}
 python3 -m retrace run examples/hello/retrace.json
 RUN_B=$(python3 -m retrace list --project examples/hello | awk 'NR==2 {print $1}')
 python3 -m retrace diff "$RUN_B" "$RUN_A" --project examples/hello || true
-python3 -m retrace rerun "$RUN_A" --from summarize --project examples/hello
+python3 -m retrace rerun "$RUN_A" --from summarize --project examples/hello --reason "只重跑汇总"
+python3 -m retrace branch "$RUN_A" --project examples/hello --reason "尝试新的汇总逻辑" --label stage=experiment
 python3 -m retrace report "$RUN_A" --project examples/hello -o retrace-report.html
 ```
+
+### 标签、分支与双运行对比
+
+```bash
+# 给运行打标签（也可写在 retrace.json 顶层 "labels": {"env": "dev"}）
+retrace run retrace.json --label stage=first --tag team=core
+
+# 从某次运行派生新分支，默认继承父运行标签，可覆盖
+retrace branch <run-id> --reason "调整参数后再试" --label stage=second
+
+# 按标签筛选运行、搜索日志
+retrace list --label stage=second
+retrace search "error" --label env=dev
+
+# 查看器 / 离线报告里点“对比”，或命令行语义对比
+retrace diff <left-run-id> <right-run-id>
+```
+
+- 分支运行记录 `parent_run_id`、`branch_reason` 与完整 `labels`；`rerun` 也支持 `--reason`、`--label/--tag`。
+- 对比时标签变化单独列在 `label_changes`，不影响“步骤/命令/输出是否一致”的语义判定。
+
+### 日志脱敏
+
+内置规则在保存运行记录时自动处理常见密钥（GitHub token、AWS key、`sk-...`、`xox?-...`、`Bearer ...`、URL 中的 `user:pass@`、`password` / `token` / `secret` / `api_key` 等赋值）。需要额外规则时：
+
+```bash
+retrace run retrace.json --redact "CUSTOM_[A-Z0-9]{16}"
+```
+
+或在 `retrace.json` 顶层写 `"redact": ["CUSTOM_[A-Z0-9]{16}"]`。脱敏覆盖：命令、stdout/stderr 日志、错误信息、`run.json`、保存的 `manifest.json`。**边界**：脱敏发生在步骤执行结束之后（执行期间日志文件短暂保留原文），且重跑/分支使用已脱敏的保存版 manifest，因此命令本身含密钥时重跑得到的命令会是 `[REDACTED]`；它是防误提交/误分享的保险，不是密钥保险箱。
+
+### 监听文件自动重跑与 shell 补全
+
+```bash
+# 监听 manifest、步骤声明的 inputs 以及额外路径；有变化就自动跑一遍
+retrace watch retrace.json --interval 2 --run-immediately
+retrace watch retrace.json --path src --path config.toml
+
+# 生成补全脚本
+retrace completion bash >> ~/.bashrc
+retrace completion zsh >> ~/.zshrc
+retrace completion fish > ~/.config/fish/completions/retrace.fish
+retrace completion powershell | Out-File -Append $PROFILE
+```
+
+`watch` 默认忽略 `.git/`、`.retrace/`、`.venv/`、`node_modules/` 等目录；`--max-runs N` 适合脚本测试，按 Ctrl+C 退出。
 
 ### 给 AI 编程助手用：只读 MCP 服务
 
@@ -239,13 +293,13 @@ Windows 桌面版用户请使用控制台版 `retrace-cli.exe` 作为 `command`�
 
 前往 [GitHub Releases 最新版](https://github.com/Pomelo8023/retrace/releases/latest)，在 **Assets** 中下载：
 
-- `retrace_local-0.5.0-py3-none-any.whl` —— 安装包
-- `retrace_local-0.5.0.tar.gz` —— 源码包
+- `retrace_local-0.6.0-py3-none-any.whl` —— 安装包
+- `retrace_local-0.6.0.tar.gz` —— 源码包
 
 安装并验证：
 
 ```bash
-python3 -m pip install retrace_local-0.5.0-py3-none-any.whl
+python3 -m pip install retrace_local-0.6.0-py3-none-any.whl
 retrace --version
 retrace init ./demo
 retrace run ./demo/retrace.json
@@ -322,7 +376,7 @@ Make、just、Task 是任务运行器，擅长“把命令跑起来”；cron �
 
 <br>
 
-- **ocura-oss**：同样是本地优先、零依赖的执行账本，偏重单条命令、分支/标签和观察值；Retrace 更偏“多步骤任务 + 可复现证据”，强在 Windows 双击桌面版、中文界面、离线报告、文件哈希 diff 和从失败步骤重跑。v0.5.0 起 Retrace 也补上了只读 MCP 和运行搜索。
+- **ocura-oss**：同样是本地优先、零依赖的执行账本，偏重单条命令、分支/标签和观察值；Retrace 更偏“多步骤任务 + 可复现证据”，强在 Windows 双击桌面版、中文界面、离线报告、文件哈希 diff 和从失败步骤重跑。v0.5.0 起补齐只读 MCP 和运行搜索，v0.6.0 起也支持标签、分支谱系、日志脱敏、查看器内双运行对比和文件监听重跑。
 - **backscroll / hx**：常驻 shell 记录器，自动记录你在终端敲的每条命令及输出并支持全文检索；Retrace 不接管 shell，只记录你显式声明的任务清单，换来更清晰的结构、输入输出哈希和可重跑步骤。
 - **mise / just / Task**：任务运行器，强在依赖图、缓存和并行；Retrace 是它们旁边的“黑匣子”，不替代任务定义，而是给每次运行留下可读、可比对、可分享的现场。
 - **RunWisp / cron 管理器**：常驻守护进程和调度器，强在定时、重试、进程守护和 Web 面板；Retrace 不常驻后台、不做调度，适合已经在用 cron / systemd / 手动运行的脚本。
@@ -345,7 +399,7 @@ Make、just、Task 是任务运行器，擅长“把命令跑起来”；cron �
 
 <br>
 
-不会。Retrace 不发起任何网络请求：运行记录写在项目的 `.retrace/runs/<run-id>/` 里，运行记录查看器默认只监听 `127.0.0.1`，离线报告是单个 HTML 文件。手机访问只在你手动开启后，在当前局域网内临时提供只读页面。注意：被执行的命令本身可能访问网络，这是脚本自己的行为。
+不会。Retrace 不发起任何网络请求：运行记录写在项目的 `.retrace/runs/<run-id>/` 里，运行记录查看器默认只监听 `127.0.0.1`，离线报告是单个 HTML 文件。手机访问只在你手动开启后，在当前局域网内临时提供只读页面。注意：被执行的命令本身可能访问网络，这是脚本自己的行为；Retrace 自带的脱敏规则见上文，敏感项目仍建议在脚本里过滤输出并审查再分享。
 
 </details>
 

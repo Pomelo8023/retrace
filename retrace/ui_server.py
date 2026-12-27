@@ -22,6 +22,7 @@ from typing import Any
 from .core import (
     RETRACE_VERSION,
     RetraceError,
+    diff_runs,
     export_run,
     list_runs,
     load_run,
@@ -36,6 +37,7 @@ MAX_LOG_BYTES = 2 * 1024 * 1024
 _RUN_ROUTE = re.compile(r"^/api/runs/([^/]+)$")
 _LOG_ROUTE = re.compile(r"^/api/runs/([^/]+)/steps/(\d+)/(stdout|stderr)$")
 _EXPORT_ROUTE = re.compile(r"^/api/runs/([^/]+)/export$")
+_DIFF_ROUTE = re.compile(r"^/api/runs/([^/]+)/diff/([^/]+)$")
 
 
 class RetraceUIHandler(BaseHTTPRequestHandler):
@@ -102,6 +104,12 @@ class RetraceUIHandler(BaseHTTPRequestHandler):
                     "runs": [run_summary(run) for run in runs],
                 }
             )
+
+        match = _DIFF_ROUTE.match(path)
+        if match:
+            left = urllib.parse.unquote(match.group(1))
+            right = urllib.parse.unquote(match.group(2))
+            return self._send_json(diff_runs(self.server.project_root, left, right))
 
         match = _RUN_ROUTE.match(path)
         if match:
