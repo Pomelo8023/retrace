@@ -11,6 +11,9 @@ from typing import Any
 from .core import RetraceError
 
 REPLACEMENT = "[REDACTED]"
+# Files at or below this size are redacted as one document so multiline custom
+# patterns keep working; larger logs are streamed line by line to bound memory.
+STREAM_REDACT_THRESHOLD = 8 * 1024 * 1024
 
 # Each rule is (compiled regex, replacement callable). Replacement callables
 # receive the match object and return the safe text.
@@ -74,27 +77,60 @@ def redact_file(path: Path, rules: list[_RawRule] | None = None) -> None:
 
     ``surrogateescape`` keeps non-UTF-8 bytes (GBK output, binary logs) intact
     while still allowing ASCII/Unicode regex rules to match valid text. Files
-    with no matches are left untouched.
+    with no matches are left untouched. Large logs are streamed line by line so
+    memory use stays bounded.
     """
     active = rules if rules is not None else build_rules()
     if not path.is_file():
         return
     try:
-        with path.open(
-            "r", encoding="utf-8", errors="surrogateescape", newline=""
-        ) as source:
-            original = source.read()
+        size = path.stat().st_size
     except OSError as exc:
-        raise RetraceError(f"cannot read {path.name}: {exc}") from exc
-    cleaned = redact_text(original, active)
-    if cleaned == original:
-        return
+        raise RetraceError(f"cannot stat {path.name}: {exc}") from exc
     temp = path.with_name(path.name + ".redact.tmp")
+    if size <= STREAM_REDACT_THRESHOLD:
+        try:
+            with path.open(
+                "r", encoding="utf-8", errors="surrogateescape", newline=""
+            ) as source:
+                original = source.read()
+        except OSError as exc:
+            raise RetraceError(f"cannot read {path.name}: {exc}") from exc
+        cleaned = redact_text(original, active)
+        if cleaned == original:
+            return
+        try:
+            with temp.open(
+                "w", encoding="utf-8", errors="surrogateescape", newline=""
+            ) as target:
+                target.write(cleaned)
+            os.replace(temp, path)
+        except OSError as exc:
+            try:
+                temp.unlink(missing_ok=True)
+            except OSError:
+                pass
+            raise RetraceError(f"cannot redact {path.name}: {exc}") from exc
+        return
+
+    changed = False
     try:
-        with temp.open(
-            "w", encoding="utf-8", errors="surrogateescape", newline=""
-        ) as target:
-            target.write(cleaned)
+        with (
+            path.open(
+                "r", encoding="utf-8", errors="surrogateescape", newline=""
+            ) as source,
+            temp.open(
+                "w", encoding="utf-8", errors="surrogateescape", newline=""
+            ) as target,
+        ):
+            for line in source:
+                cleaned_line = redact_text(line, active)
+                if cleaned_line != line:
+                    changed = True
+                target.write(cleaned_line)
+        if not changed:
+            temp.unlink(missing_ok=True)
+            return
         os.replace(temp, path)
     except OSError as exc:
         try:
@@ -154,6 +190,7 @@ def redact_manifest_file(
 __all__ = [
     "DEFAULT_RAW_RULES",
     "REPLACEMENT",
+    "STREAM_REDACT_THRESHOLD",
     "build_rules",
     "redact_file",
     "redact_manifest_file",

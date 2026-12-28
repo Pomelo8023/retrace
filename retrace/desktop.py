@@ -88,9 +88,19 @@ def local_ipv4() -> str | None:
     return None
 
 
+_WINDOWS_RESERVED_NAMES = frozenset(
+    {"CON", "PRN", "AUX", "NUL"}
+    | {f"COM{index}" for index in range(1, 10)}
+    | {f"LPT{index}" for index in range(1, 10)}
+)
+
+
 def _safe_slug(value: str) -> str:
     slug = re.sub(r"[^\w\-]+", "-", value, flags=re.UNICODE).strip("-_")
-    return slug[:48] or "task"
+    slug = (slug[:48] or "task").rstrip(". ")
+    if slug.upper() in _WINDOWS_RESERVED_NAMES:
+        slug = f"{slug}-task"
+    return slug
 
 
 class DesktopApp:

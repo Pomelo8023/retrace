@@ -174,7 +174,7 @@ Read-only MCP server for AI coding agents (v0.5.0):
 }
 ```
 
-Tools: `retrace_list_runs`, `retrace_get_run`, `retrace_diff_runs`, `retrace_search_runs`. On Windows use `retrace-cli.exe` (or `python -m retrace` with `args: ["mcp", "--project", "..."]`); MCP needs stdio, so use the console build rather than the windowed `Retrace.exe`.
+Tools: `retrace_list_runs`, `retrace_get_run`, `retrace_read_log`, `retrace_diff_runs`, `retrace_search_runs`. `retrace_read_log` reads stdout/stderr by step id or 1-based position with `offset` / `max_chars` paging and a `tail` mode for long logs. On Windows use `retrace-cli.exe` (or `python -m retrace` with `args: ["mcp", "--project", "..."]`); MCP needs stdio, so use the console build rather than the windowed `Retrace.exe`.
 
 The local read-only Trace Viewer opens at `http://127.0.0.1:8765/` by default.
 
@@ -221,7 +221,7 @@ retrace completion fish > ~/.config/fish/completions/retrace.fish
 retrace completion powershell | Out-File -Append $PROFILE
 ```
 
-`watch` ignores `.git/`, `.retrace/`, `.venv/`, `node_modules/`, `build/`, `dist/` and similar folders; declared `inputs` that do not exist yet are tracked too and trigger a rerun once created. `--max-runs N` is handy for scripted runs, Ctrl+C exits.
+`watch` ignores `.git/`, `.retrace/`, `.venv/`, `node_modules/`, `build/`, `dist/` and similar folders; declared `inputs` that do not exist yet are tracked too and trigger a rerun once created. Transient errors such as a half-saved invalid manifest are printed while the watcher keeps running. `--max-runs N` is handy for scripted runs, Ctrl+C exits.
 
 Minimal `retrace.json`:
 
@@ -262,13 +262,13 @@ Open the [latest GitHub Release](https://github.com/Pomelo8023/retrace/releases/
 
 Open the [latest GitHub Release](https://github.com/Pomelo8023/retrace/releases/latest) and grab:
 
-- `retrace_local-0.6.1-py3-none-any.whl` — installable wheel
-- `retrace_local-0.6.1.tar.gz` — source archive
+- `retrace_local-0.6.2-py3-none-any.whl` — installable wheel
+- `retrace_local-0.6.2.tar.gz` — source archive
 
 Install and verify:
 
 ```bash
-python3 -m pip install retrace_local-0.6.1-py3-none-any.whl
+python3 -m pip install retrace_local-0.6.2-py3-none-any.whl
 retrace --version
 retrace init ./demo
 retrace run ./demo/retrace.json

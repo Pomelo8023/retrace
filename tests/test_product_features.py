@@ -217,6 +217,7 @@ class RetraceProductFeatureTests(unittest.TestCase):
                 "retrace_get_run",
                 "retrace_diff_runs",
                 "retrace_search_runs",
+                "retrace_read_log",
             },
         )
 
@@ -263,6 +264,64 @@ class RetraceProductFeatureTests(unittest.TestCase):
         self.assertEqual(
             json.loads(got["result"]["content"][0]["text"])["run_id"], run["run_id"]
         )
+
+        read_log = handle_message(
+            {
+                "jsonrpc": "2.0",
+                "id": 10,
+                "method": "tools/call",
+                "params": {
+                    "name": "retrace_read_log",
+                    "arguments": {
+                        "run_id": run["run_id"],
+                        "step": "say",
+                        "stream": "stdout",
+                        "max_chars": 5,
+                    },
+                },
+            },
+            default_project,
+        )
+        log_payload = json.loads(read_log["result"]["content"][0]["text"])
+        self.assertEqual(log_payload["step"], "say")
+        self.assertEqual(log_payload["text"], "hello")
+        self.assertTrue(log_payload["truncated"])
+
+        read_log_tail = handle_message(
+            {
+                "jsonrpc": "2.0",
+                "id": 11,
+                "method": "tools/call",
+                "params": {
+                    "name": "retrace_read_log",
+                    "arguments": {
+                        "run_id": run["run_id"],
+                        "step": 1,
+                        "tail": True,
+                        "max_chars": 6,
+                    },
+                },
+            },
+            default_project,
+        )
+        tail_payload = json.loads(read_log_tail["result"]["content"][0]["text"])
+        self.assertEqual(tail_payload["text"], "world\n")
+        self.assertTrue(tail_payload["truncated"])
+
+        missing_step = handle_message(
+            {
+                "jsonrpc": "2.0",
+                "id": 12,
+                "method": "tools/call",
+                "params": {
+                    "name": "retrace_read_log",
+                    "arguments": {"run_id": run["run_id"], "step": "missing"},
+                },
+            },
+            default_project,
+        )
+        self.assertTrue(missing_step["result"]["isError"])
+        self.assertIn("step not found", missing_step["result"]["content"][0]["text"])
 
         bad_args = handle_message(
             {

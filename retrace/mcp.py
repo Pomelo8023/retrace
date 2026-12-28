@@ -13,12 +13,15 @@ from .core import (
     diff_runs,
     list_runs,
     load_run,
+    run_directory,
     run_summary,
 )
 from .search import search_runs
 
 DEFAULT_PROTOCOL_VERSION = "2025-06-18"
 MAX_LIST_LIMIT = 100
+MAX_LOG_CHARS = 200000
+MAX_LOG_READ_BYTES = 2 * 1024 * 1024
 
 TOOLS: list[dict[str, Any]] = [
     {
@@ -76,6 +79,48 @@ TOOLS: list[dict[str, Any]] = [
                 },
             },
             "required": ["left", "right"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "retrace_read_log",
+        "description": "Read stdout or stderr text for one recorded step. Use tail=true for the end of long logs, or offset/max_chars to page. Read-only: it never executes commands.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "run_id": {"type": "string", "description": "Recorded run id."},
+                "step": {
+                    "type": ["string", "integer"],
+                    "description": "Step id or 1-based step position.",
+                },
+                "stream": {
+                    "type": "string",
+                    "enum": ["stdout", "stderr"],
+                    "default": "stdout",
+                },
+                "offset": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "default": 0,
+                    "description": "Character offset used when tail is false.",
+                },
+                "max_chars": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": MAX_LOG_CHARS,
+                    "default": 20000,
+                },
+                "tail": {
+                    "type": "boolean",
+                    "default": False,
+                    "description": "Return the last max_chars characters of the log.",
+                },
+                "project": {
+                    "type": "string",
+                    "description": "Project directory override.",
+                },
+            },
+            "required": ["run_id", "step"],
             "additionalProperties": False,
         },
     },
@@ -154,6 +199,106 @@ def _limit(value: Any, default: int, maximum: int) -> int:
     return value
 
 
+def _integer(value: Any, default: int, minimum: int, maximum: int, field: str) -> int:
+    if value is None:
+        return default
+    if (
+        not isinstance(value, int)
+        or isinstance(value, bool)
+        or not minimum <= value <= maximum
+    ):
+        raise RetraceError(
+            f"{field} must be an integer between {minimum} and {maximum}"
+        )
+    return value
+
+
+def _find_step(steps: list[Any], ref: Any) -> dict[str, Any]:
+    if isinstance(ref, bool) or not isinstance(ref, (str, int)):
+        raise RetraceError("step must be a step id or 1-based step position")
+    if isinstance(ref, int):
+        position = ref
+    else:
+        text = ref.strip()
+        if not text:
+            raise RetraceError("step is required")
+        matching = [
+            step
+            for step in steps
+            if isinstance(step, dict) and str(step.get("id")) == text
+        ]
+        if matching:
+            return matching[0]
+        if not text.isdigit():
+            raise RetraceError(f"step not found: {ref}")
+        position = int(text)
+    if 1 <= position <= len(steps):
+        step = steps[position - 1]
+        if isinstance(step, dict):
+            return step
+    raise RetraceError(f"step not found: {ref}")
+
+
+def _read_log(
+    project: Path,
+    args: dict[str, Any],
+) -> dict[str, Any]:
+    run_id = args.get("run_id")
+    if not isinstance(run_id, str) or not run_id.strip():
+        raise RetraceError("run_id is required")
+    stream = args.get("stream", "stdout")
+    if stream not in ("stdout", "stderr"):
+        raise RetraceError("stream must be stdout or stderr")
+    offset = _integer(args.get("offset"), 0, 0, 10**12, "offset")
+    max_chars = _integer(args.get("max_chars"), 20000, 1, MAX_LOG_CHARS, "max_chars")
+    tail = args.get("tail", False)
+    if not isinstance(tail, bool):
+        raise RetraceError("tail must be a boolean")
+
+    run = load_run(project, run_id)
+    step = _find_step(run.get("steps", []), args.get("step"))
+    relative = step.get(f"{stream}_path")
+    if not isinstance(relative, str) or not relative:
+        raise RetraceError(f"{stream} log not found for step {step.get('id')}")
+    run_dir = run_directory(project, run).resolve()
+    path = (run_dir / relative).resolve()
+    try:
+        path.relative_to(run_dir)
+    except ValueError as exc:
+        raise RetraceError("log path escapes run directory") from exc
+    if not path.is_file():
+        raise RetraceError(f"{stream} log file not found for step {step.get('id')}")
+
+    try:
+        size = path.stat().st_size
+        with path.open("rb") as handle:
+            if tail and size > MAX_LOG_READ_BYTES:
+                handle.seek(size - MAX_LOG_READ_BYTES)
+            data = handle.read(MAX_LOG_READ_BYTES)
+    except OSError as exc:
+        raise RetraceError(f"cannot read {stream} log: {exc}") from exc
+    text = data.decode("utf-8", errors="replace")
+    bytes_truncated = size > len(data)
+    if tail:
+        start = max(0, len(text) - max_chars)
+        chunk = text[start:]
+    else:
+        start = min(offset, len(text))
+        chunk = text[start : start + max_chars]
+    end = start + len(chunk)
+    return {
+        "run_id": run["run_id"],
+        "step": step.get("id"),
+        "stream": stream,
+        "size": size,
+        "offset": start,
+        "text": chunk,
+        "truncated": bytes_truncated or (start > 0 if tail else end < len(text)),
+        "note": "offset is a character offset within the returned window"
+        + (" (tail window)" if tail and bytes_truncated else ""),
+    }
+
+
 def _call_tool(name: str, args: dict[str, Any], default_project: Path) -> Any:
     project = _resolve_project(args.get("project"), default_project)
     if name == "retrace_list_runs":
@@ -186,6 +331,8 @@ def _call_tool(name: str, args: dict[str, Any], default_project: Path) -> Any:
         ):
             raise RetraceError("left and right run ids are required")
         return diff_runs(project, left, right)
+    if name == "retrace_read_log":
+        return _read_log(project, args)
     if name == "retrace_search_runs":
         query = args.get("query")
         if not isinstance(query, str) or not query.strip():
@@ -237,7 +384,7 @@ def handle_message(message: Any, default_project: Path) -> dict[str, Any] | None
                     "protocolVersion": version,
                     "capabilities": {"tools": {"listChanged": False}},
                     "serverInfo": {"name": "retrace", "version": RETRACE_VERSION},
-                    "instructions": "Read-only access to local Retrace runs. Start with retrace_list_runs or retrace_search_runs, then inspect with retrace_get_run or compare with retrace_diff_runs.",
+                    "instructions": "Read-only access to local Retrace runs. Start with retrace_list_runs or retrace_search_runs, then inspect with retrace_get_run, retrace_read_log or compare with retrace_diff_runs.",
                 },
             )
         if method == "ping":

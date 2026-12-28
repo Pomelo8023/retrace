@@ -24,7 +24,7 @@ from pathlib import Path
 from typing import Any
 
 SCHEMA_VERSION = 1
-RETRACE_VERSION = "0.6.1"
+RETRACE_VERSION = "0.6.2"
 STATE_DIR = ".retrace"
 RUNS_DIR = "runs"
 RUN_FILE = "run.json"

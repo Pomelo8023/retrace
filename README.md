@@ -137,7 +137,7 @@
 | **日志脱敏** | 默认对 GitHub / AWS / Slack / OpenAI 风格令牌、`Bearer`、URL 账号密码与 `password=/token=/secret=` 等赋值自动替换为 `[REDACTED]`；可用 `--redact <正则>` 或 manifest 的 `"redact"` 增加规则；写入运行记录的命令、stdout/stderr、错误、`run.json` 与保存的 `manifest.json` 都会脱敏。 |
 | **自动重跑与补全** | `retrace watch retrace.json` 轮询监听 manifest、步骤 `inputs` 与 `--path` 文件，变化后自动重跑；`retrace completion bash\|zsh\|fish\|powershell` 输出对应 shell 的补全脚本。 |
 | **搜索与整理** | `retrace search` 在运行 ID、命令、stdout、stderr 里全文搜索（可按状态 / 时间过滤、输出 JSON）；`retrace list --status/--limit/--json` 快速筛选；`retrace prune --keep N` 清理旧运行；`retrace run --dry-run` 只打印执行计划，不运行任何命令。 |
-| **AI Agent 只读接口** | `retrace mcp --project .` 通过标准输入输出提供 MCP 工具：列出运行、读取详情、对比两次运行、搜索日志；只读、不会执行命令，可直接配置到 Claude Code / Cursor / Codex 等支持 MCP 的客户端。 |
+| **AI Agent 只读接口** | `retrace mcp --project .` 通过标准输入输出提供 MCP 工具：列出运行、读取详情、读取步骤日志（分页 / 末尾模式）、对比两次运行、搜索日志；只读、不会执行命令，可直接配置到 Claude Code / Cursor / Codex 等支持 MCP 的客户端。 |
 | **本地中文查看器** | 深色玻璃拟态、中文界面：运行搜索/状态筛选、摘要卡、步骤时间线、日志/哈希/原始记录、ZIP 导出、5 秒静默刷新与键盘快捷键。 |
 | **离线 HTML 报告** | `retrace report` 生成单文件中文 HTML，内嵌运行记录与 stdout/stderr 日志；无需服务端或网络，双击即可打开，适合贴 Issue 或发给同事。 |
 | **本地优先与零依赖** | 运行时只用 Python 标准库，不引入第三方依赖；数据只写入项目里的 `.retrace/`，不会上传到任何服务；`init` / `run` 会自动写入 `.retrace/.gitignore`，避免把可能含敏感日志的运行记录误提交进 Git。 |
@@ -232,11 +232,11 @@ retrace completion fish > ~/.config/fish/completions/retrace.fish
 retrace completion powershell | Out-File -Append $PROFILE
 ```
 
-`watch` 默认忽略 `.git/`、`.retrace/`、`.venv/`、`node_modules/`、`build/`、`dist/` 等目录；尚不存在的已声明 `inputs` 也会被跟踪，文件创建后自动触发重跑。`--max-runs N` 适合脚本测试，按 Ctrl+C 退出。
+`watch` 默认忽略 `.git/`、`.retrace/`、`.venv/`、`node_modules/`、`build/`、`dist/` 等目录；尚不存在的已声明 `inputs` 也会被跟踪，文件创建后自动触发重跑；保存到一半的无效 manifest 等临时错误会打印提示并继续监听，不会让监听进程退出。`--max-runs N` 适合脚本测试，按 Ctrl+C 退出。
 
 ### 给 AI 编程助手用：只读 MCP 服务
 
-`retrace mcp --project <项目目录>` 通过 stdio 提供四个只读工具：`retrace_list_runs`、`retrace_get_run`、`retrace_diff_runs`、`retrace_search_runs`。它不会启动命令，也不会修改运行记录。
+`retrace mcp --project <项目目录>` 通过 stdio 提供五个只读工具：`retrace_list_runs`、`retrace_get_run`、`retrace_read_log`、`retrace_diff_runs`、`retrace_search_runs`。`retrace_read_log` 可按步骤 ID 或序号读取 stdout/stderr，支持 `offset` / `max_chars` 分页和 `tail` 末尾模式。它不会启动命令，也不会修改运行记录。
 
 在支持 MCP 的客户端（Claude Code、Cursor、Codex 等）里添加：
 
@@ -293,13 +293,13 @@ Windows 桌面版用户请使用控制台版 `retrace-cli.exe` 作为 `command`�
 
 前往 [GitHub Releases 最新版](https://github.com/Pomelo8023/retrace/releases/latest)，在 **Assets** 中下载：
 
-- `retrace_local-0.6.1-py3-none-any.whl` —— 安装包
-- `retrace_local-0.6.1.tar.gz` —— 源码包
+- `retrace_local-0.6.2-py3-none-any.whl` —— 安装包
+- `retrace_local-0.6.2.tar.gz` —— 源码包
 
 安装并验证：
 
 ```bash
-python3 -m pip install retrace_local-0.6.1-py3-none-any.whl
+python3 -m pip install retrace_local-0.6.2-py3-none-any.whl
 retrace --version
 retrace init ./demo
 retrace run ./demo/retrace.json

@@ -497,6 +497,13 @@ def cmd_watch(args: argparse.Namespace) -> int:
         print_run_summary(run)
         print(f"Run directory: {run_directory(project_root, run)}", flush=True)
 
+    def on_error(message: str) -> None:
+        print(
+            f"\n[error] {message} — still watching for the next change.",
+            file=sys.stderr,
+            flush=True,
+        )
+
     try:
         watch_manifest(
             manifest_path,
@@ -505,6 +512,7 @@ def cmd_watch(args: argparse.Namespace) -> int:
             run_immediately=args.run_immediately,
             max_runs=args.max_runs,
             on_run=on_run,
+            on_error=on_error,
         )
     except KeyboardInterrupt:
         print("\nStopped watching.")

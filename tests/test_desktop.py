@@ -92,6 +92,14 @@ class DesktopHubTests(unittest.TestCase):
             runs = json.loads(response.read().decode("utf-8"))
         self.assertEqual(len(runs["runs"]), 1)
 
+    def test_windows_reserved_task_names_are_sanitized(self) -> None:
+        for name in ("CON", "nul", "COM1", "LPT9"):
+            payload = self.app.run_task(name, ["echo ok"])
+            project = Path(payload["state"]["project"])
+            self.assertNotEqual(project.name.upper(), name.upper())
+            self.assertTrue(project.name.endswith("-task"))
+            self.assertTrue(project.is_dir())
+
     def test_run_task_validation_and_lan_toggle(self) -> None:
         with self.assertRaises(urllib.error.HTTPError) as ctx:
             self._post("/api/run-task", {"name": "", "commands": []}, self.app.token)

@@ -117,6 +117,7 @@ def watch_manifest(
     max_polls: int | None = None,
     sleep_fn: Callable[[float], None] = time.sleep,
     on_run: Callable[[dict[str, Any], list[str]], None] | None = None,
+    on_error: Callable[[str], None] | None = None,
 ) -> list[dict[str, Any]]:
     """Poll watched inputs and run the manifest after each change."""
     path = Path(manifest_path).expanduser().resolve()
@@ -128,6 +129,10 @@ def watch_manifest(
         raise RetraceError("max_polls must be a non-negative integer")
     if on_run is None:
         raise RetraceError("watch requires an on_run callback")
+
+    def report_error(exc: Exception) -> None:
+        if on_error is not None:
+            on_error(str(exc))
 
     results: list[dict[str, Any]] = []
     paths = watched_files(path, extra_paths)[1]
@@ -154,15 +159,22 @@ def watch_manifest(
         polls += 1
         try:
             paths = watched_files(path, extra_paths)[1]
-        except RetraceError:
+        except RetraceError as exc:
             # The manifest may be mid-save; keep polling on the old inputs.
+            report_error(exc)
             continue
         next_state = snapshot(paths)
         changed = diff_snapshot(current, next_state)
         current = next_state
         if not changed:
             continue
-        run = run_manifest(path)
+        try:
+            run = run_manifest(path)
+        except RetraceError as exc:
+            # A transient invalid manifest or filesystem error must not kill
+            # the watcher; the next change will be attempted again.
+            report_error(exc)
+            continue
         results.append(run)
         on_run(run, changed)
         if max_runs is not None and len(results) >= max_runs:

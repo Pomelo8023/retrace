@@ -12,6 +12,7 @@ import unittest
 import urllib.request
 from contextlib import contextmanager, redirect_stderr, redirect_stdout
 from pathlib import Path
+from unittest import mock
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 if str(PROJECT_ROOT) not in sys.path:
@@ -29,7 +30,7 @@ from retrace.core import (
     run_manifest,
     run_summary,
 )
-from retrace.redact import build_rules, redact_text
+from retrace.redact import build_rules, redact_file, redact_text
 from retrace.ui_server import create_ui_server
 from retrace.watch import watch_manifest, watched_files
 
@@ -503,6 +504,73 @@ class RetraceV06Tests(unittest.TestCase):
             self.assertEqual(
                 main(["run", str(manifest), "--dry-run", "--redact", "["]), 2
             )
+
+    def test_redaction_streams_large_files_without_corrupting_bytes(self) -> None:
+        log_path = self.root / "large.log"
+        log_path.write_bytes(
+            b"GBK:\xc4\xe3\xba\xc3\xff\xfe\nsecond line\npassword=supersecret123\n"
+        )
+        with mock.patch("retrace.redact.STREAM_REDACT_THRESHOLD", 0):
+            redact_file(log_path, build_rules())
+        data = log_path.read_bytes()
+        self.assertIn(b"GBK:\xc4\xe3\xba\xc3\xff\xfe", data)
+        self.assertIn(b"second line", data)
+        self.assertNotIn(b"supersecret123", data)
+        self.assertIn(b"password=[REDACTED]", data)
+        self.assertFalse(log_path.with_name("large.log.redact.tmp").exists())
+
+        unchanged = self.root / "unchanged.log"
+        original = b"plain \xc4\xe3 bytes\r\n"
+        unchanged.write_bytes(original)
+        with mock.patch("retrace.redact.STREAM_REDACT_THRESHOLD", 0):
+            redact_file(unchanged, build_rules())
+        self.assertEqual(unchanged.read_bytes(), original)
+        self.assertFalse(unchanged.with_name("unchanged.log.redact.tmp").exists())
+
+    def test_watch_survives_transient_manifest_errors(self) -> None:
+        input_file = self.root / "input.txt"
+        input_file.write_text("one", encoding="utf-8")
+        manifest = self.write_manifest(
+            {
+                "name": "watch-errors",
+                "steps": [
+                    {
+                        "id": "s",
+                        "run": py_command(
+                            "from pathlib import Path; print(Path('input.txt').read_text())"
+                        ),
+                        "inputs": ["input.txt"],
+                    }
+                ],
+            }
+        )
+        events = []
+        errors = []
+        sleeps = {"count": 0}
+        original_manifest = manifest.read_text(encoding="utf-8")
+
+        def sleep_fn(_seconds: float) -> None:
+            sleeps["count"] += 1
+            if sleeps["count"] == 1:
+                manifest.write_text("{ not valid json", encoding="utf-8")
+            elif sleeps["count"] == 2:
+                manifest.write_text(original_manifest, encoding="utf-8")
+                input_file.write_text("two", encoding="utf-8")
+
+        result = watch_manifest(
+            manifest,
+            interval=0.05,
+            max_polls=2,
+            sleep_fn=sleep_fn,
+            on_run=lambda run, changed: events.append((run, changed)),
+            on_error=errors.append,
+        )
+        self.assertEqual(len(errors), 1)
+        self.assertIn("not valid JSON", errors[0])
+        self.assertEqual(len(result), 1)
+        self.assertEqual(result[0]["status"], "passed")
+        self.assertEqual(len(events), 1)
+        self.assertTrue(any(path.endswith("input.txt") for path in events[0][1]))
 
     @contextmanager
     def server(self):
