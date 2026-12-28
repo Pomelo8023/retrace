@@ -59,6 +59,14 @@ class DesktopHubTests(unittest.TestCase):
         self.assertEqual(state["run_count"], 3)
         self.assertTrue(state["viewer_url"].startswith("http://127.0.0.1:"))
         self.assertEqual(state["version"], __import__("retrace").__version__)
+        self.assertEqual(len(state["recent_runs"]), 3)
+        self.assertIn("run_id", state["recent_runs"][0])
+        self.assertIn("status", state["recent_runs"][0])
+        self.assertEqual(state["stats"]["total_runs"], 3)
+        self.assertEqual(state["stats"]["by_status"]["passed"], 2)
+        self.assertEqual(state["stats"]["by_status"]["failed"], 1)
+        self.assertEqual(state["stats"]["pass_rate"], 66.7)
+        self.assertEqual(state["stats"]["failed_steps"][0]["step"], "validate")
         with self._get("/api/state", self.app.token) as response:
             payload = json.loads(response.read().decode("utf-8"))
         self.assertEqual(payload["run_count"], 3)
@@ -84,8 +92,12 @@ class DesktopHubTests(unittest.TestCase):
         ) as response:
             payload = json.loads(response.read().decode("utf-8"))
         self.assertEqual(payload["run"]["status"], "passed")
+        self.assertIsNone(payload["run"]["failed_step_index"])
         self.assertEqual(payload["state"]["run_count"], 1)
         self.assertEqual(payload["state"]["project_name"], "第一次试跑")
+        self.assertEqual(
+            payload["state"]["recent_runs"][0]["run_id"], payload["run"]["run_id"]
+        )
         with urllib.request.urlopen(
             payload["state"]["viewer_url"] + "api/runs", timeout=10
         ) as response:
@@ -99,6 +111,125 @@ class DesktopHubTests(unittest.TestCase):
             self.assertNotEqual(project.name.upper(), name.upper())
             self.assertTrue(project.name.endswith("-task"))
             self.assertTrue(project.is_dir())
+
+    def test_onboarding_dismissal_persists_across_restart(self) -> None:
+        self.assertTrue(self.app.state()["show_onboarding"])
+        with self._post("/api/dismiss-onboarding", {}, self.app.token) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+        self.assertTrue(payload["ok"])
+        self.assertFalse(payload["state"]["show_onboarding"])
+        restarted = DesktopApp(self.workspace)
+        try:
+            self.assertFalse(restarted.state()["show_onboarding"])
+        finally:
+            restarted.close()
+
+    def test_run_task_privacy_mode_omits_logs(self) -> None:
+        with self._post(
+            "/api/run-task",
+            {
+                "name": "隐私任务",
+                "commands": ["echo SECRET"],
+                "record_logs": False,
+            },
+            self.app.token,
+        ) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+        self.assertEqual(payload["run"]["status"], "passed")
+        self.assertIs(payload["run"]["logs_recorded"], False)
+        run_id = payload["run"]["run_id"]
+        project_dir = self.workspace / "projects" / "隐私任务"
+        run_dir = project_dir / ".retrace" / "runs" / run_id
+        step = json.loads(
+            next((run_dir / "steps").glob("*/meta.json")).read_text(encoding="utf-8")
+        )
+        self.assertIs(step["logs_recorded"], False)
+        self.assertEqual((run_dir / step["stdout_path"]).read_bytes(), b"")
+
+    def test_run_task_rejects_long_names_and_empty_commands(self) -> None:
+        with self.assertRaises(urllib.error.HTTPError) as ctx:
+            self._post(
+                "/api/run-task",
+                {"name": "长" * 61, "commands": ["echo ok"]},
+                self.app.token,
+            )
+        self.assertEqual(ctx.exception.code, 400)
+        with self.assertRaises(urllib.error.HTTPError) as ctx:
+            self._post(
+                "/api/run-task",
+                {"name": "空命令", "commands": ["  ", ""]},
+                self.app.token,
+            )
+        self.assertEqual(ctx.exception.code, 400)
+
+    def test_failed_step_is_reported_and_can_be_retried(self) -> None:
+        failing = [
+            "echo first",
+            f'"{sys.executable}" -c "import sys; sys.exit(3)"',
+        ]
+        failed = self.app.run_task("失败重试任务", failing)
+        self.assertEqual(failed["run"]["status"], "failed")
+        self.assertEqual(failed["run"]["failed_step"], "step-2")
+        self.assertEqual(failed["run"]["failed_step_index"], 1)
+        self.assertEqual(failed["state"]["recent_runs"][0]["failed_step"], "step-2")
+        fixed = self.app.run_task(
+            "失败重试任务",
+            ["echo first", f'"{sys.executable}" -c "print(42)"'],
+        )
+        self.assertEqual(fixed["run"]["status"], "passed")
+        self.assertEqual(fixed["state"]["run_count"], 2)
+        self.assertNotEqual(fixed["run"]["run_id"], failed["run"]["run_id"])
+        self.assertEqual(fixed["state"]["recent_runs"][0]["status"], "passed")
+
+    def test_desktop_rejects_untrusted_host_header(self) -> None:
+        request = urllib.request.Request(
+            self.base + "/",
+            headers={"Host": "evil.example"},
+        )
+        with self.assertRaises(urllib.error.HTTPError) as ctx:
+            urllib.request.urlopen(request, timeout=10)
+        self.assertEqual(ctx.exception.code, 403)
+        request = urllib.request.Request(
+            self.base + "/api/state",
+            headers={
+                "Host": "evil.example",
+                "X-Retrace-Desktop-Token": self.app.token,
+            },
+        )
+        with self.assertRaises(urllib.error.HTTPError) as ctx:
+            urllib.request.urlopen(request, timeout=10)
+        self.assertEqual(ctx.exception.code, 403)
+
+    def test_corrupt_run_file_does_not_hide_other_runs(self) -> None:
+        bad_dir = self.workspace / "demo" / ".retrace" / "runs" / "20260101T000000Z-bad"
+        bad_dir.mkdir(parents=True)
+        (bad_dir / "run.json").write_text("{ broken", encoding="utf-8")
+        state = self.app.state()
+        self.assertEqual(state["run_count"], 3)
+        self.assertEqual(len(state["recent_runs"]), 3)
+        with urllib.request.urlopen(
+            state["viewer_url"] + "api/runs", timeout=10
+        ) as response:
+            runs = json.loads(response.read().decode("utf-8"))["runs"]
+        self.assertEqual(len(runs), 3)
+        with self.assertRaises(urllib.error.HTTPError) as ctx:
+            urllib.request.urlopen(
+                state["viewer_url"] + "api/runs/20260101T000000Z-bad", timeout=10
+            )
+        self.assertIn(ctx.exception.code, (400, 404))
+
+    def test_open_project_accepts_chinese_path_and_reopen(self) -> None:
+        project = Path(self.temp.name) / "中文 项目"
+        project.mkdir()
+        before = self.app.state()["viewer_url"]
+        for pasted in (str(project), f'"{project}"', f"'{project}'"):
+            with self._post(
+                "/api/open-project", {"path": pasted}, self.app.token
+            ) as response:
+                state = json.loads(response.read().decode("utf-8"))["state"]
+            self.assertEqual(Path(state["project"]), project.resolve())
+            self.assertEqual(state["run_count"], 0)
+            self.assertEqual(state["viewer_url"], before)
 
     def test_run_task_validation_and_lan_toggle(self) -> None:
         with self.assertRaises(urllib.error.HTTPError) as ctx:

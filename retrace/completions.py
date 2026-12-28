@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 COMMANDS = (
-    "init run list search prune mcp branch watch show export ui desktop "
+    "init run list search stats doctor prune mcp branch watch show export ui desktop "
     "diff rerun report completion"
 )
 
@@ -12,7 +12,7 @@ SHELLS = ("bash", "zsh", "fish", "powershell")
 # Keep this table in sync with retrace/cli.py build_parser().
 COMMAND_OPTIONS: dict[str, tuple[str, ...]] = {
     "init": (),
-    "run": ("--dry-run", "--label", "--tag", "--redact"),
+    "run": ("--dry-run", "--label", "--tag", "--redact", "--no-logs"),
     "list": ("--project", "--status", "--limit", "--label", "--json"),
     "search": (
         "--project",
@@ -23,7 +23,9 @@ COMMAND_OPTIONS: dict[str, tuple[str, ...]] = {
         "--context",
         "--json",
     ),
-    "prune": ("--project", "--keep", "--dry-run", "--json"),
+    "stats": ("--project", "--json"),
+    "doctor": ("--project", "--port", "--json", "--fix"),
+    "prune": ("--project", "--keep", "--dry-run", "--json", "--yes"),
     "mcp": ("--project",),
     "show": ("--project", "--json"),
     "export": ("--project", "-o", "--output"),
@@ -37,8 +39,9 @@ COMMAND_OPTIONS: dict[str, tuple[str, ...]] = {
         "--label",
         "--tag",
         "--redact",
+        "--no-logs",
     ),
-    "branch": ("--project", "--reason", "--label", "--tag", "--redact"),
+    "branch": ("--project", "--reason", "--label", "--tag", "--redact", "--no-logs"),
     "watch": ("--path", "--interval", "--run-immediately", "--max-runs"),
     "report": ("--project", "-o", "--output"),
     "completion": (),
@@ -49,6 +52,8 @@ ZSH_DESCRIPTIONS = {
     "run": "run a manifest and record a trace",
     "list": "list recorded runs",
     "search": "search runs, commands and logs",
+    "stats": "show aggregate run statistics",
+    "doctor": "check project, manifest and viewer port",
     "prune": "remove old recorded runs",
     "mcp": "serve read-only MCP tools over stdio",
     "branch": "start a new attempt based on a recorded run",
@@ -73,8 +78,11 @@ ZSH_OPTION_SPECS = {
     "--label": "--label[run label]:label:",
     "--tag": "--tag[alias for --label]:label:",
     "--redact": "--redact[redact regex]:regex:",
+    "--no-logs": "--no-logs[do not save stdout/stderr]",
+    "--fix": "--fix[create safe .retrace/.gitignore only]",
     "--keep": "--keep[runs to keep]:number:",
     "--dry-run": "--dry-run[do not execute or write a run]",
+    "--yes": "--yes[confirm removal without prompting]",
     "-o": "-o[output path]:path:_files",
     "--output": "--output[output path]:path:_files",
     "--host": "--host[bind address]:host:",
@@ -101,8 +109,11 @@ FISH_OPTION_SPECS = {
     "--label": "-d 'Run label key=value' -r",
     "--tag": "-d 'Alias for --label' -r",
     "--redact": "-d 'Custom redact regex' -r",
+    "--no-logs": "-d 'Do not save stdout/stderr'",
+    "--fix": "-d 'Create safe .retrace/.gitignore only'",
     "--keep": "-d 'Number of newest runs to keep' -r",
     "--dry-run": "-d 'Do not execute or write a run'",
+    "--yes": "-d 'Confirm removal without prompting'",
     "-o": "-d 'Output path' -r -a '(__fish_complete_path)'",
     "--output": "-d 'Output path' -r -a '(__fish_complete_path)'",
     "--host": "-d 'Bind address' -r",

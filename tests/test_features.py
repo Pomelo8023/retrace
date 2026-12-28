@@ -4,6 +4,8 @@ import os
 import shlex
 import sys
 import tempfile
+import threading
+import time
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
@@ -187,6 +189,73 @@ class RetraceFeatureTests(unittest.TestCase):
         with self.assertRaises(RetraceError):
             rerun_from(self.root, original["run_id"], "nope")
 
+    def test_streaming_redaction_masks_log_before_command_exits(self) -> None:
+        manifest = self.write_manifest(
+            {
+                "name": "stream-redact",
+                "steps": [
+                    {
+                        "id": "talk",
+                        "run": py_command(
+                            "import time; "
+                            "print('token=supersecret12345', flush=True); "
+                            "time.sleep(1.2); "
+                            "print('finished', flush=True)"
+                        ),
+                    }
+                ],
+            }
+        )
+        result: dict[str, object] = {}
+
+        def runner() -> None:
+            try:
+                result["run"] = run_manifest(manifest)
+            except RetraceError as exc:  # pragma: no cover - surfaced below
+                result["error"] = exc
+
+        thread = threading.Thread(target=runner)
+        thread.start()
+        observed = False
+        raw_seen = False
+        log_path: Path | None = None
+        deadline = time.time() + 4.0
+        while time.time() < deadline and thread.is_alive():
+            candidates = list(
+                (self.root / ".retrace" / "runs").glob("*/steps/*/stdout.log")
+            )
+            if candidates:
+                log_path = candidates[0]
+                try:
+                    data = log_path.read_bytes()
+                except OSError:
+                    data = b""
+                if b"token=" in data:
+                    time.sleep(0.05)
+                    try:
+                        data = log_path.read_bytes()
+                    except OSError:
+                        data = b""
+                    observed = True
+                    raw_seen = b"supersecret12345" in data
+                    break
+            time.sleep(0.02)
+        thread.join(timeout=10)
+        self.assertFalse(thread.is_alive())
+        self.assertNotIn("error", result)
+        self.assertTrue(observed, "expected the first line to be flushed while running")
+        self.assertFalse(
+            raw_seen, "raw secret reached the log before the command exited"
+        )
+        run = result["run"]
+        assert isinstance(run, dict)
+        self.assertEqual(run["status"], "passed")
+        self.assertIsNotNone(log_path)
+        final = log_path.read_bytes()
+        self.assertNotIn(b"supersecret12345", final)
+        self.assertIn(b"token=[REDACTED]", final)
+        self.assertIn(b"finished", final)
+
     def test_report_embeds_static_data_and_escapes_script_markers(self) -> None:
         cmd = "printf 'hello report\\n'; printf '</script><script>alert(1)</script>\\n'"
         manifest = self.write_manifest(
@@ -202,6 +271,27 @@ class RetraceFeatureTests(unittest.TestCase):
         self.assertIn("hello report", html)
         self.assertNotIn("</script><script>alert(1)</script>", html)
         self.assertIn("\\u003c/script>", html)
+
+    def test_report_embeds_tail_window_for_large_logs(self) -> None:
+        manifest = self.write_manifest(
+            {
+                "name": "report-large-log",
+                "steps": [
+                    {
+                        "id": "say",
+                        "run": py_command("print('A' * 30 + 'TAILMARK')"),
+                    }
+                ],
+            }
+        )
+        run = run_manifest(manifest)
+        output = self.root / "large-report.html"
+        with patch("retrace.report.MAX_LOG_BYTES", 12):
+            render_report(self.root, run["run_id"], output)
+        html = output.read_text(encoding="utf-8")
+        self.assertIn('"truncated":true', html)
+        self.assertIn('"tail_text"', html)
+        self.assertIn("TAILMARK", html)
 
     def test_report_refuses_output_inside_run_directory(self) -> None:
         manifest = self.write_manifest(

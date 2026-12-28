@@ -52,11 +52,20 @@ def _static_log(run_dir: Path, step: dict[str, Any], stream: str) -> dict[str, A
     truncated = len(data) > MAX_LOG_BYTES
     if truncated:
         data = data[:MAX_LOG_BYTES]
-    return {
+    result = {
         "text": data.decode("utf-8", errors="replace"),
         "size": size,
         "truncated": truncated,
     }
+    if truncated:
+        try:
+            with path.open("rb") as handle:
+                handle.seek(size - MAX_LOG_BYTES)
+                tail_data = handle.read(MAX_LOG_BYTES)
+            result["tail_text"] = tail_data.decode("utf-8", errors="replace")
+        except OSError as exc:
+            result["error"] = f"cannot read log tail: {exc}"
+    return result
 
 
 def _script_json(payload: dict[str, Any]) -> str:

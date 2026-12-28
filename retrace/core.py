@@ -17,6 +17,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import threading
 import time
 import zipfile
 from datetime import datetime, timezone
@@ -24,7 +25,7 @@ from pathlib import Path
 from typing import Any
 
 SCHEMA_VERSION = 1
-RETRACE_VERSION = "0.6.2"
+RETRACE_VERSION = "0.7.0"
 STATE_DIR = ".retrace"
 RUNS_DIR = "runs"
 RUN_FILE = "run.json"
@@ -158,6 +159,10 @@ def validate_manifest(data: Any) -> None:
         isinstance(item, str) and item.strip() for item in redact_patterns
     ):
         raise RetraceError("manifest.redact must be a list of non-empty regex strings")
+
+    record_logs = data.get("record_logs", True)
+    if not isinstance(record_logs, bool):
+        raise RetraceError("manifest.record_logs must be a boolean")
 
     steps = data.get("steps")
     if not isinstance(steps, list) or not steps:
@@ -317,7 +322,184 @@ def _hidden_windows_flags() -> dict[str, Any]:
     return {}
 
 
+def _redact_log_bytes(data: bytes, rules: list[Any]) -> bytes:
+    from .redact import redact_text
+
+    text = data.decode("utf-8", errors="surrogateescape")
+    return redact_text(text, rules).encode("utf-8", errors="surrogateescape")
+
+
+def _pump_redacted(pipe: Any, handle: Any, rules: list[Any]) -> None:
+    """Stream child output into the log file, redacting complete lines first."""
+    pending = b""
+    chunk_size = 64 * 1024
+    while True:
+        chunk = (
+            pipe.read1(chunk_size) if hasattr(pipe, "read1") else pipe.read(chunk_size)
+        )
+        if not chunk:
+            break
+        pending += chunk
+        pieces: list[bytes] = []
+        while True:
+            newline = pending.find(b"\n")
+            if newline < 0:
+                break
+            pieces.append(_redact_log_bytes(pending[: newline + 1], rules))
+            pending = pending[newline + 1 :]
+        if len(pending) > chunk_size:
+            pieces.append(_redact_log_bytes(pending, rules))
+            pending = b""
+        if pieces:
+            handle.write(b"".join(pieces))
+            handle.flush()
+    if pending:
+        handle.write(_redact_log_bytes(pending, rules))
+        handle.flush()
+
+
 def _run_command(
+    command: str,
+    cwd: Path,
+    stdout_path: Path,
+    stderr_path: Path,
+    timeout: float | None,
+    *,
+    capture_logs: bool = True,
+    rules: list[Any] | None = None,
+) -> tuple[int | None, str | None]:
+    if not capture_logs:
+        try:
+            if timeout is None:
+                completed = subprocess.run(
+                    command,
+                    shell=True,
+                    cwd=str(cwd),
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    check=False,
+                    **_hidden_windows_flags(),
+                )
+                return completed.returncode, None
+            popen_kwargs: dict[str, Any] = {
+                "shell": True,
+                "cwd": str(cwd),
+                "stdin": subprocess.DEVNULL,
+                "stdout": subprocess.DEVNULL,
+                "stderr": subprocess.DEVNULL,
+                **_hidden_windows_flags(),
+            }
+            if os.name != "nt":
+                popen_kwargs["start_new_session"] = True
+            proc = subprocess.Popen(command, **popen_kwargs)
+            try:
+                return proc.wait(timeout=timeout), None
+            except subprocess.TimeoutExpired:
+                _terminate_process(proc)
+                return None, f"timed out after {timeout} seconds"
+            except BaseException:
+                _terminate_process(proc)
+                raise
+        except OSError as exc:
+            return None, f"failed to start command: {exc}"
+
+    if rules is None:
+        return _run_command_unredacted(command, cwd, stdout_path, stderr_path, timeout)
+
+    try:
+        stdout_handle = stdout_path.open("wb")
+        stderr_handle = stderr_path.open("wb")
+    except OSError as exc:
+        return None, f"failed to start command: {exc}"
+
+    proc: subprocess.Popen[bytes] | None = None
+    threads: list[threading.Thread] = []
+    thread_errors: list[BaseException] = []
+    exit_code: int | None = None
+    error: str | None = None
+    try:
+        popen_kwargs = {
+            "shell": True,
+            "cwd": str(cwd),
+            "stdin": subprocess.DEVNULL,
+            "stdout": subprocess.PIPE,
+            "stderr": subprocess.PIPE,
+            **_hidden_windows_flags(),
+        }
+        if os.name != "nt":
+            popen_kwargs["start_new_session"] = True
+        proc = subprocess.Popen(command, **popen_kwargs)
+
+        def pump(pipe: Any, handle: Any) -> None:
+            try:
+                _pump_redacted(pipe, handle, rules)
+            except BaseException as exc:  # noqa: BLE001 - surfaced after wait
+                thread_errors.append(exc)
+            finally:
+                try:
+                    pipe.close()
+                except OSError:
+                    pass
+
+        threads = [
+            threading.Thread(
+                target=pump, args=(proc.stdout, stdout_handle), daemon=True
+            ),
+            threading.Thread(
+                target=pump, args=(proc.stderr, stderr_handle), daemon=True
+            ),
+        ]
+        for thread in threads:
+            thread.start()
+        try:
+            if timeout is None:
+                exit_code = proc.wait()
+            else:
+                try:
+                    exit_code = proc.wait(timeout=timeout)
+                except subprocess.TimeoutExpired:
+                    _terminate_process(proc)
+                    error = f"timed out after {timeout} seconds"
+        except BaseException:
+            _terminate_process(proc)
+            raise
+    except OSError as exc:
+        if proc is not None:
+            _terminate_process(proc)
+        error = error or f"failed to start command: {exc}"
+    finally:
+        for thread in threads:
+            thread.join(timeout=10)
+        if any(thread.is_alive() for thread in threads):
+            for pipe in (
+                proc.stdout if proc is not None else None,
+                proc.stderr if proc is not None else None,
+            ):
+                if pipe is not None:
+                    try:
+                        pipe.close()
+                    except OSError:
+                        pass
+            for thread in threads:
+                thread.join(timeout=2)
+        if not any(thread.is_alive() for thread in threads):
+            try:
+                stdout_handle.close()
+            except OSError:
+                pass
+            try:
+                stderr_handle.close()
+            except OSError:
+                pass
+
+    if thread_errors:
+        message = f"failed to redact log stream: {thread_errors[0]}"
+        error = f"{error}; {message}" if error else message
+    return exit_code, error
+
+
+def _run_command_unredacted(
     command: str,
     cwd: Path,
     stdout_path: Path,
@@ -392,6 +574,7 @@ def run_manifest(
     branch_reason: str | None = None,
     labels: dict[str, str] | None = None,
     redact_patterns: list[str] | None = None,
+    record_logs: bool | None = None,
 ) -> dict[str, Any]:
     """Run a manifest and return the persisted run document.
 
@@ -414,6 +597,11 @@ def run_manifest(
         raise RetraceError("start_at must be a non-negative integer")
     if start_at >= len(manifest["steps"]):
         raise RetraceError(f"start step index out of range: {start_at}")
+    if record_logs is not None and not isinstance(record_logs, bool):
+        raise RetraceError("record_logs must be a boolean")
+    capture_logs = (
+        manifest.get("record_logs", True) if record_logs is None else record_logs
+    )
 
     from .redact import (
         build_rules,
@@ -486,6 +674,8 @@ def run_manifest(
         run["rerun_from"] = rerun_from
     if reason_text is not None:
         run["branch_reason"] = reason_text
+    if not capture_logs:
+        run["logs_recorded"] = False
     run_path = run_dir / RUN_FILE
     write_json(run_path, run)
 
@@ -516,20 +706,28 @@ def run_manifest(
             input_records, missing_inputs = collect_inputs(project_root, step)
             if missing_inputs:
                 error = "input not found: " + ", ".join(missing_inputs)
-                stderr_path.write_text(
-                    redact_text(error + "\n", rules), encoding="utf-8"
-                )
+                if capture_logs:
+                    stderr_path.write_text(
+                        redact_text(error + "\n", rules), encoding="utf-8"
+                    )
             else:
                 cwd = resolve_under(project_root, step.get("cwd", "."))
                 if not cwd.is_dir():
                     error = f"working directory not found: {step.get('cwd', '.')}"
-                    stderr_path.write_text(
-                        redact_text(error + "\n", rules), encoding="utf-8"
-                    )
+                    if capture_logs:
+                        stderr_path.write_text(
+                            redact_text(error + "\n", rules), encoding="utf-8"
+                        )
                 else:
                     timeout = step.get("timeout_seconds")
                     exit_code, error = _run_command(
-                        step["run"], cwd, stdout_path, stderr_path, timeout
+                        step["run"],
+                        cwd,
+                        stdout_path,
+                        stderr_path,
+                        timeout,
+                        capture_logs=capture_logs,
+                        rules=rules,
                     )
                     if error is None and exit_code != 0:
                         error = f"command exited with code {exit_code}"
@@ -539,18 +737,19 @@ def run_manifest(
                     status = "passed"
         except RetraceError as exc:
             error = f"{error}; {exc}" if error else str(exc)
-            if stderr_path.stat().st_size == 0:
+            if capture_logs and stderr_path.stat().st_size == 0:
                 stderr_path.write_text(
                     redact_text(error + "\n", rules), encoding="utf-8"
                 )
             status = "failed"
 
-        try:
-            redact_file(stdout_path, rules)
-            redact_file(stderr_path, rules)
-        except RetraceError as exc:
-            error = f"{error}; {exc}" if error else str(exc)
-            status = "failed"
+        if capture_logs:
+            try:
+                redact_file(stdout_path, rules)
+                redact_file(stderr_path, rules)
+            except RetraceError as exc:
+                error = f"{error}; {exc}" if error else str(exc)
+                status = "failed"
         duration_ms = int((time.monotonic() - started_clock) * 1000)
         if error is not None:
             error = redact_text(error, rules)
@@ -573,6 +772,8 @@ def run_manifest(
                 redact_text(str(item), rules) for item in missing_outputs
             ],
         }
+        if not capture_logs:
+            step_record["logs_recorded"] = False
         write_json(step_dir / "meta.json", step_record)
         run["steps"].append(step_record)
         if status == "failed":
@@ -983,6 +1184,7 @@ def rerun_from(
     reason: str | None = None,
     labels: dict[str, str] | None = None,
     redact_patterns: list[str] | None = None,
+    record_logs: bool | None = None,
 ) -> dict[str, Any]:
     """Re-execute a run's manifest from a recorded step, using its saved manifest."""
     root = Path(project_root).expanduser().resolve()
@@ -1032,6 +1234,7 @@ def rerun_from(
         branch_reason=reason,
         labels={**parent_labels, **(labels or {})},
         redact_patterns=redact_patterns,
+        record_logs=record_logs,
     )
 
 
@@ -1042,6 +1245,7 @@ def branch_from(
     reason: str | None = None,
     labels: dict[str, str] | None = None,
     redact_patterns: list[str] | None = None,
+    record_logs: bool | None = None,
 ) -> dict[str, Any]:
     """Start a fresh attempt using a recorded run's saved manifest and labels."""
     root = Path(project_root).expanduser().resolve()
@@ -1062,6 +1266,7 @@ def branch_from(
         branch_reason=reason,
         labels={**parent_labels, **(labels or {})},
         redact_patterns=redact_patterns,
+        record_logs=record_logs,
     )
 
 

@@ -87,6 +87,8 @@ body::after{
 }
 .card textarea{resize:vertical; min-height:108px; line-height:1.6; font-family:"SFMono-Regular",Consolas,"Liberation Mono",Menlo,monospace; font-size:12.5px}
 .card input:focus,.card textarea:focus{border-color:rgba(34,211,238,.55); box-shadow:0 0 0 3px rgba(34,211,238,.1)}
+.card .checkbox-row{display:flex; align-items:flex-start; gap:8px; margin:-2px 0 12px; color:#9fb8c8; font-size:12.5px; line-height:1.5; cursor:pointer}
+.card .checkbox-row input{display:inline-block; width:auto; margin:2px 0 0; padding:0; accent-color:#22d3ee}
 .btn{
   display:inline-flex; align-items:center; justify-content:center; gap:8px; border:1px solid rgba(255,255,255,.14);
   background:rgba(255,255,255,.045); color:var(--text); font:inherit; font-size:13.5px; font-weight:600;
@@ -109,12 +111,41 @@ body::after{
 .phone-url.off{color:var(--dim)}
 .steps{margin:0 0 12px; padding-left:19px; color:#a9c2d1; font-size:12.5px; line-height:1.9}
 .note{margin:0 !important; font-size:12px !important; color:#c8ab74 !important; line-height:1.65 !important}
+.onboard{display:flex; align-items:center; gap:16px; flex-wrap:wrap; margin:0 0 18px; padding:16px 18px; border-radius:18px; border:1px solid rgba(34,211,238,.24); background:linear-gradient(120deg,rgba(34,211,238,.11),rgba(167,139,250,.07)); box-shadow:0 14px 36px rgba(0,0,0,.18), inset 0 1px 0 rgba(255,255,255,.05)}
+.onboard[hidden]{display:none}
+.onboard-main{flex:1; min-width:240px}
+.onboard-title{font-size:14px; font-weight:700; margin:0 0 6px; color:#e8f7ff}
+.onboard-steps{display:flex; gap:6px 18px; flex-wrap:wrap; margin:0; padding:0; list-style:none; color:#b9d2e1; font-size:12.5px; line-height:1.7}
+.onboard-steps b{color:#67e8f9}
+.recent-card{grid-column:1/-1}
+.recent-head{display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; margin-bottom:14px}
+.recent-head h2{margin:0}
+.recent-list{display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px}
+.recent-item{display:flex; align-items:center; gap:12px; padding:13px 14px; border-radius:14px; border:1px solid rgba(255,255,255,.08); background:rgba(3,10,18,.38); color:var(--text); text-decoration:none; transition:.16s ease}
+.recent-item:hover{border-color:rgba(34,211,238,.35); background:rgba(34,211,238,.06); transform:translateY(-1px)}
+.recent-dot{width:9px;height:9px;border-radius:50%;flex:0 0 auto;background:var(--green);box-shadow:0 0 0 4px rgba(52,211,153,.12)}
+.recent-dot.failed{background:var(--danger);box-shadow:0 0 0 4px rgba(251,113,133,.12)}
+.recent-dot.running{background:var(--amber);box-shadow:0 0 0 4px rgba(245,158,11,.12)}
+.recent-main{min-width:0;flex:1}
+.recent-title{display:block;font-size:13.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.recent-meta{display:block;color:var(--dim);font-size:11.5px;margin-top:3px}
+.recent-state{font-size:11.5px;padding:4px 8px;border-radius:999px;border:1px solid rgba(255,255,255,.1);color:#9db6c7;white-space:nowrap}
+.recent-state.passed{color:#7ee7b8;border-color:rgba(52,211,153,.3);background:rgba(52,211,153,.1)}
+.recent-state.failed{color:#ffb3c1;border-color:rgba(251,113,133,.3);background:rgba(251,113,133,.1)}
+.recent-state.running{color:#fde68a;border-color:rgba(245,158,11,.3);background:rgba(245,158,11,.1)}
+.recent-empty{padding:16px;border-radius:14px;border:1px dashed rgba(255,255,255,.12);color:var(--dim);font-size:12.5px;line-height:1.7}
+.recent-summary{display:flex; flex-wrap:wrap; gap:8px; margin:0 0 12px}
+.recent-summary[hidden]{display:none}
+.recent-summary span{padding:6px 10px; border-radius:999px; border:1px solid rgba(255,255,255,.09); background:rgba(3,10,18,.36); color:#bfd3df; font-size:12px}
+.recent-summary .bad{color:#fca5a5; border-color:rgba(248,113,113,.28)}
+.recent-summary .good{color:#86efac; border-color:rgba(74,222,128,.25)}
 footer{display:flex; justify-content:space-between; gap:12px; flex-wrap:wrap; color:var(--dim); font-size:12px; margin-top:26px; line-height:1.7}
 footer a{color:#8fb8c9; text-decoration:none}
 footer a:hover{text-decoration:underline}
 @media (max-width:860px){
   .hero{grid-template-columns:1fr}
   .grid{grid-template-columns:1fr}
+  .recent-list{grid-template-columns:1fr}
   .wrap{padding:20px 16px 36px}
   .top{margin-bottom:24px}
   .hero h1{letter-spacing:-.8px}
@@ -173,6 +204,18 @@ footer a:hover{text-decoration:underline}
     </div>
   </section>
 
+  <section class="onboard" id="onboard" aria-label="新手引导" hidden>
+    <div class="onboard-main">
+      <p class="onboard-title">第一次用？三步就够</p>
+      <ol class="onboard-steps">
+        <li><b>① 看示例：</b>点第 01 张卡片的「打开示例运行记录」</li>
+        <li><b>② 跑自己的：</b>在第 02 张卡片每行写一条命令，点「开始运行并查看」</li>
+        <li><b>③ 回来看结果：</b>在「最近的运行」点开；手机看按第 04 张卡片操作</li>
+      </ol>
+    </div>
+    <button class="btn ghost small" id="dismissOnboard" type="button">知道了</button>
+  </section>
+
   <section class="grid">
     <article class="card featured" id="demoCard">
       <div class="card-top"><span class="num">01</span><span class="tag green">内置示例</span></div>
@@ -196,6 +239,7 @@ footer a:hover{text-decoration:underline}
       <label>步骤命令（每行一条）
         <textarea id="taskCommands" rows="4" spellcheck="false" placeholder="例如：echo 你好 &gt; hello.txt"></textarea>
       </label>
+      <label class="checkbox-row"><input id="taskNoLogs" type="checkbox"><span>隐私模式：不保存步骤输出日志（仍记录退出码、耗时和文件哈希）</span></label>
       <div class="row">
         <button class="btn ghost small" id="fillSample" type="button">填入示例</button>
         <button class="btn primary" id="runTask" type="button">开始运行并查看 ↗</button>
@@ -231,6 +275,15 @@ footer a:hover{text-decoration:underline}
         <li>在手机浏览器里粘贴并打开</li>
       </ol>
       <p class="note">提示：只读页面，同一 Wi-Fi 下拿到链接的设备都能查看运行日志；请只在可信网络开启，用完可点“关闭”。</p>
+    </article>
+    <article class="card recent-card" id="recentCard">
+      <div class="card-top"><span class="num">05</span><span class="tag green">点一下直接打开</span></div>
+      <h2>最近的运行</h2>
+      <p>这里列出这个项目最近的运行。点任意一条，会直接打开对应的运行记录详情，不需要再手动找 ID。</p>
+      <div class="recent-summary" id="recentSummary" hidden></div>
+      <div class="recent-list" id="recentRuns" aria-live="polite">
+        <div class="recent-empty">正在读取最近的运行记录…</div>
+      </div>
     </article>
   </section>
 
@@ -273,6 +326,58 @@ function setMsg(id, text, kind = "") {
   node.className = "form-msg" + (kind ? " " + kind : "");
 }
 
+function formatRecentTime(value) {
+  if (!value) return "";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return String(value);
+  return date.toLocaleString("zh-CN", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false });
+}
+
+function recentRunsHTML(runs) {
+  if (!Array.isArray(runs) || !runs.length) {
+    return '<div class="recent-empty">这个项目还没有运行记录。第一次用按这三步：① 点上方「打开示例运行记录」看看效果；② 在「写两行命令」里运行自己的任务；③ 回到这里点开最近一次运行，或按 04 开启手机访问。</div>';
+  }
+  const labels = { passed: "通过", failed: "失败", running: "运行中" };
+  return runs.map((run) => {
+    const status = run.status || "unknown";
+    const failed = run.failed_step ? ` · 失败于 ${run.failed_step}` : "";
+    const steps = `${run.step_count ?? 0} 步${failed}`;
+    const time = formatRecentTime(run.started_at);
+    const href = `${appState.data.viewer_url}#run=${encodeURIComponent(run.run_id)}`;
+    return `<a class="recent-item" href="${href}" target="_blank" rel="noopener">
+      <span class="recent-dot ${status}"></span>
+      <span class="recent-main">
+        <span class="recent-title">${escapeHTML(run.project || "未命名任务")}</span>
+        <span class="recent-meta">${escapeHTML(String(run.run_id || ""))} · ${escapeHTML(steps)} · ${escapeHTML(time)}</span>
+      </span>
+      <span class="recent-state ${status}">${escapeHTML(labels[status] || status)}</span>
+    </a>`;
+  }).join("");
+}
+
+function recentSummaryHTML(stats) {
+  if (!stats || !Number(stats.total_runs)) return "";
+  const by = stats.by_status || {};
+  const passed = Number(by.passed || 0);
+  const failed = Number(by.failed || 0);
+  const rate = Number(stats.pass_rate || 0).toFixed(1);
+  const parts = [
+    `<span>共 ${Number(stats.total_runs)} 次运行</span>`,
+    `<span class="good">通过 ${passed}</span>`,
+    `<span class="${failed ? "bad" : ""}">失败 ${failed}</span>`,
+    `<span>通过率 ${rate}%</span>`,
+  ];
+  const top = Array.isArray(stats.failed_steps) ? stats.failed_steps[0] : null;
+  if (top && top.step) {
+    parts.push(`<span class="bad">最常失败：${escapeHTML(String(top.step))}（${Number(top.count || 0)} 次）</span>`);
+  }
+  return parts.join("");
+}
+
+function escapeHTML(value) {
+  return String(value).replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[char]));
+}
+
 function applyState(data) {
   appState.data = data;
   $("projectName").textContent = data.project_name || "当前项目";
@@ -280,6 +385,16 @@ function applyState(data) {
   $("runCount").textContent = String(data.run_count ?? 0);
   $("version").textContent = "v" + (data.version || "—");
   $("workspacePath").textContent = data.workspace || "工作目录";
+  const recent = $("recentRuns");
+  if (recent) recent.innerHTML = recentRunsHTML(data.recent_runs || []);
+  const summary = $("recentSummary");
+  if (summary) {
+    const summaryHTML = recentSummaryHTML(data.stats);
+    summary.innerHTML = summaryHTML;
+    summary.hidden = !summaryHTML;
+  }
+  const onboard = $("onboard");
+  if (onboard) onboard.hidden = !data.show_onboarding;
   $("viewerTop").href = data.viewer_url;
   $("viewerFoot").href = data.viewer_url;
   const tag = $("lanTag");
@@ -313,6 +428,10 @@ async function refresh() {
     applyState(await api("/api/state"));
   } catch (error) {
     setMsg("taskMsg", error.message, "error");
+    const recent = $("recentRuns");
+    if (recent && !appState.data) {
+      recent.innerHTML = '<div class="recent-empty">暂时读不到最近的运行：' + escapeHTML(error.message) + '</div>';
+    }
   }
 }
 
@@ -355,6 +474,7 @@ $("runTask").addEventListener("click", async () => {
   if (appState.busy) return;
   const name = $("taskName").value.trim();
   const commands = $("taskCommands").value.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+  const recordLogs = !$("taskNoLogs").checked;
   if (!name) { setMsg("taskMsg", "请先填写任务名称", "error"); return; }
   if (!commands.length) { setMsg("taskMsg", "请填写至少一条步骤命令", "error"); return; }
   const tab = preopenTab();
@@ -363,16 +483,24 @@ $("runTask").addEventListener("click", async () => {
   $("runTask").textContent = "正在运行…";
   setMsg("taskMsg", "正在执行，请稍候…");
   try {
-    const data = await api("/api/run-task", { name, commands }, "POST");
+    const data = await api("/api/run-task", { name, commands, record_logs: recordLogs }, "POST");
     applyState(data.state);
     const run = data.run || {};
-    if (run.status === "passed") {
-      setMsg("taskMsg", "运行完成：全部步骤通过，正在打开运行记录。", "ok");
-    } else {
-      const failed = run.failed_step ? `（失败步骤：${run.failed_step}）` : "";
-      setMsg("taskMsg", "运行已记录，但有步骤失败" + failed + "，正在打开现场。", "error");
+    let targetUrl = data.state.viewer_url;
+    if (run.run_id) {
+      targetUrl += "#run=" + encodeURIComponent(run.run_id);
+      if (run.status !== "passed" && Number.isInteger(run.failed_step_index)) {
+        targetUrl += "&step=" + run.failed_step_index;
+      }
     }
-    goToViewer(tab, data.state.viewer_url);
+    const privacyNote = recordLogs ? "" : "（隐私模式：未保存输出日志，仍保留退出码、耗时和文件哈希。）";
+    if (run.status === "passed") {
+      setMsg("taskMsg", "运行完成：全部步骤通过，正在打开本次运行记录。" + privacyNote, "ok");
+    } else {
+      const failedStep = run.failed_step || "未知步骤";
+      setMsg("taskMsg", "运行已记录，但步骤 " + failedStep + " 失败。已保留失败现场，正在打开失败步骤；修改命令后再点一次「开始运行并查看」即可重试。" + privacyNote, "error");
+    }
+    goToViewer(tab, targetUrl);
   } catch (error) {
     if (tab) tab.close();
     setMsg("taskMsg", error.message, "error");
@@ -445,7 +573,16 @@ $("quitApp").addEventListener("click", async () => {
   document.querySelector(".wrap").innerHTML = '<div class="card" style="max-width:600px;margin:90px auto;text-align:left"><div class="tag green" style="display:inline-block;margin-bottom:14px">已安全退出</div><h2 style="margin:0 0 12px;font-size:26px">Retrace 桌面版已退出</h2><p style="margin:0 0 10px;color:#a9c2d1;line-height:1.8;font-size:14px">手机访问和本地查看器都已停止，现在可以关闭这个页面了。下次双击 <code>Retrace.exe</code> 就能重新打开。</p></div>';
 });
 
+$("dismissOnboard").addEventListener("click", async () => {
+  const banner = $("onboard");
+  if (banner) banner.hidden = true;
+  if (appState.data) appState.data.show_onboarding = false;
+  try { await api("/api/dismiss-onboarding", {}); } catch (error) { /* keep hidden for this page */ }
+});
+
 refresh();
+document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
+setInterval(() => { if (!document.hidden) refresh(); }, 15000);
 </script>
 </body>
 </html>

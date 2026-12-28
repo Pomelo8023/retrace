@@ -4,8 +4,9 @@ import shlex
 import sys
 import tempfile
 import unittest
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+from unittest.mock import patch
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 if str(PROJECT_ROOT) not in sys.path:
@@ -171,6 +172,48 @@ class RetraceProductFeatureTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn("Would remove 0", out.getvalue())
 
+    def test_prune_cli_requires_confirmation_and_supports_yes(self) -> None:
+        manifest = self.passing_manifest()
+        for _ in range(3):
+            run_manifest(manifest)
+        # Non-interactive without --yes: refuses and keeps every run.
+        with patch("retrace.cli.sys.stdin.isatty", return_value=False):
+            err = io.StringIO()
+            with redirect_stderr(err):
+                code = main(["prune", "--project", str(self.root), "--keep", "1"])
+        self.assertEqual(code, 2)
+        self.assertIn("--yes", err.getvalue())
+        self.assertEqual(len(list_runs(self.root)), 3)
+
+        # Interactive "no": nothing removed.
+        with (
+            patch("retrace.cli.sys.stdin.isatty", return_value=True),
+            patch("builtins.input", return_value="no"),
+            redirect_stdout(io.StringIO()) as out,
+        ):
+            code = main(["prune", "--project", str(self.root), "--keep", "1"])
+        self.assertEqual(code, 1)
+        self.assertIn("Cancelled", out.getvalue())
+        self.assertEqual(len(list_runs(self.root)), 3)
+
+        # Interactive "yes": removes and reports the result.
+        with (
+            patch("retrace.cli.sys.stdin.isatty", return_value=True),
+            patch("builtins.input", return_value="yes"),
+            redirect_stdout(io.StringIO()) as out,
+        ):
+            code = main(["prune", "--project", str(self.root), "--keep", "1"])
+        self.assertEqual(code, 0)
+        self.assertIn("Removed 2 run(s)", out.getvalue())
+        self.assertEqual(len(list_runs(self.root)), 1)
+
+        # --yes removes without prompting (for scripts).
+        run_manifest(manifest)
+        with redirect_stdout(io.StringIO()) as out:
+            code = main(["prune", "--project", str(self.root), "--keep", "1", "--yes"])
+        self.assertEqual(code, 0)
+        self.assertIn("Removed 1 run(s)", out.getvalue())
+
     def test_list_json_status_and_limit(self) -> None:
         run_manifest(self.passing_manifest())
         run_manifest(self.failing_manifest())
@@ -189,6 +232,53 @@ class RetraceProductFeatureTests(unittest.TestCase):
         with redirect_stdout(out):
             main(["list", "--project", str(self.root), "--limit", "1", "--json"])
         self.assertEqual(len(json.loads(out.getvalue())), 1)
+
+    def test_cli_no_logs_and_mcp_privacy_message(self) -> None:
+        manifest = self.write_manifest(
+            {
+                "name": "private-task",
+                "steps": [
+                    {
+                        "id": "say",
+                        "run": py_command("print('PRIVATE OUTPUT')"),
+                    }
+                ],
+            }
+        )
+        stdout = io.StringIO()
+        stderr = io.StringIO()
+        with redirect_stdout(stdout), redirect_stderr(stderr):
+            code = main(["run", str(manifest), "--no-logs"])
+        self.assertEqual(code, 0, stderr.getvalue())
+        run = list_runs(self.root)[0]
+        self.assertIs(run["logs_recorded"], False)
+        log_path = (
+            self.root
+            / ".retrace"
+            / "runs"
+            / run["run_id"]
+            / run["steps"][0]["stdout_path"]
+        )
+        self.assertEqual(log_path.read_bytes(), b"")
+
+        response = handle_message(
+            {
+                "jsonrpc": "2.0",
+                "id": 99,
+                "method": "tools/call",
+                "params": {
+                    "name": "retrace_read_log",
+                    "arguments": {
+                        "run_id": run["run_id"],
+                        "step": "say",
+                        "stream": "stdout",
+                    },
+                },
+            },
+            self.root,
+        )
+        self.assertTrue(response["result"]["isError"])
+        self.assertIn("privacy mode", response["result"]["content"][0]["text"])
 
     def test_mcp_protocol_and_read_only_tools(self) -> None:
         run = run_manifest(self.passing_manifest("hello mcp world"))

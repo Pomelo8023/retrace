@@ -213,6 +213,8 @@
       pointer-events: none;
     }
     .filters { display: flex; gap: 5px; padding: 0 14px 12px; flex-wrap: wrap; }
+    .filters + .label-filters { margin-top: -6px; }
+    .label-filters[hidden] { display: none; }
     .chip {
       height: 27px;
       padding: 0 9px;
@@ -268,6 +270,21 @@
       color: #e8eef7;
     }
     .run-time { margin-left: auto; flex: none; color: var(--faint); font-size: 10.5px; }
+    .run-item-labels { display: flex; flex-wrap: wrap; gap: 4px; }
+    .run-item-label {
+      max-width: 150px;
+      padding: 2px 6px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      border: 1px solid rgba(167, 139, 250, 0.18);
+      border-radius: 999px;
+      background: rgba(167, 139, 250, 0.07);
+      color: #c4b5fd;
+      font-family: var(--mono);
+      font-size: 9.5px;
+    }
+    .run-item-label.more { color: var(--muted); border-color: var(--border); background: transparent; }
     .run-id {
       overflow: hidden;
       text-overflow: ellipsis;
@@ -858,6 +875,23 @@
       word-break: break-word;
       tab-size: 2;
     }
+    .log-view.nowrap pre { white-space: pre; word-break: normal; }
+    .log-search { position: relative; display: inline-flex; align-items: center; gap: 6px; }
+    .log-search-input {
+      width: 156px;
+      height: 29px;
+      padding: 0 9px;
+      border-radius: 9px;
+      border: 1px solid var(--border);
+      background: rgba(255, 255, 255, 0.035);
+      color: var(--text);
+      font-size: 11px;
+      outline: none;
+    }
+    .log-search-input:focus { border-color: rgba(125, 211, 252, 0.45); background: rgba(125, 211, 252, 0.06); }
+    .log-search-input:disabled { opacity: 0.45; }
+    .log-hit-count { color: var(--faint); font-family: var(--mono); font-size: 10px; white-space: nowrap; }
+    mark.log-hit { background: rgba(250, 204, 21, 0.34); color: #fff7d6; border-radius: 3px; padding: 0 1px; }
     .log-empty {
       display: flex;
       align-items: center;
@@ -1152,6 +1186,7 @@
     <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 3 2.8 19a1.4 1.4 0 0 0 1.2 2h16a1.4 1.4 0 0 0 1.2-2L12 3Z"/><path d="M12 9v5"/><path d="M12 17h.01"/></symbol>
     <symbol id="i-inbox" viewBox="0 0 24 24"><path d="M4 5h16v14H4z"/><path d="M4 13h4l2 3h4l2-3h4"/></symbol>
     <symbol id="i-filter" viewBox="0 0 24 24"><path d="M4 6h16"/><path d="M7 12h10"/><path d="M10 18h4"/></symbol>
+    <symbol id="i-wrap" viewBox="0 0 24 24"><path d="M4 6h16"/><path d="M4 12h13a3 3 0 0 1 0 6h-3"/><path d="m16 16-2 2 2 2"/><path d="M4 18h5"/></symbol>
   </svg>
 
   <div class="app">
@@ -1169,7 +1204,7 @@
       </div>
       <div class="search-wrap">
         <span class="search-icon"><svg class="icon" aria-hidden="true"><use href="#i-search"></use></svg></span>
-        <input class="search-input" id="searchInput" type="search" placeholder="搜索运行 ID 或项目" autocomplete="off" spellcheck="false" aria-label="搜索运行记录">
+        <input class="search-input" id="searchInput" type="search" placeholder="搜索运行 ID、项目或标签" autocomplete="off" spellcheck="false" aria-label="搜索运行记录">
         <kbd class="search-kbd">/</kbd>
       </div>
       <div class="filters" role="group" aria-label="按状态筛选">
@@ -1178,10 +1213,11 @@
         <button class="chip" type="button" data-filter="failed">失败</button>
         <button class="chip" type="button" data-filter="running">运行中</button>
       </div>
+      <div class="filters label-filters" id="labelFilters" role="group" aria-label="按标签筛选" hidden></div>
       <div class="run-list" id="runList" aria-live="polite"></div>
       <div class="sidebar-foot">
         <span class="local-badge">本地只读</span>
-        <span id="versionText">v0.6.2 · 仅本机</span>
+        <span id="versionText">v0.7.0 · 仅本机</span>
       </div>
     </aside>
 
@@ -1208,13 +1244,17 @@
       runs: [],
       health: null,
       projectName: '当前项目',
-      retraceVersion: '0.6.2',
+      retraceVersion: '0.7.0',
       selectedRunId: null,
       run: null,
       selectedStep: 0,
       detailTab: 'output',
       logTab: 'stdout',
+      logTail: false,
+      logSearch: '',
+      logWrap: true,
       filter: 'all',
+      labelFilter: '',
       search: '',
       logCache: new Map(),
       loadingRuns: true,
@@ -1253,6 +1293,10 @@
     function statusBadge(status) {
       const safe = status || 'unknown';
       return `<span class="status-badge ${esc(safe)}">${statusDot(safe)}${esc(statusLabel(safe))}</span>`;
+    }
+
+    function logKey(runId, index, stream, tail = false) {
+      return `${runId}:${index}:${stream}:${tail ? 'tail' : 'head'}`;
     }
 
     function formatDuration(value) {
@@ -1323,12 +1367,29 @@
       return response.json();
     }
 
+    function runLabelEntries(run) {
+      return run && run.labels && typeof run.labels === 'object' ? Object.entries(run.labels) : [];
+    }
+
+    function collectLabelFilters() {
+      const counts = new Map();
+      state.runs.forEach((run) => {
+        runLabelEntries(run).forEach(([key, value]) => {
+          const text = `${key}:${value}`;
+          counts.set(text, (counts.get(text) || 0) + 1);
+        });
+      });
+      return Array.from(counts.entries()).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 10);
+    }
+
     function filteredRuns() {
       const query = state.search.trim().toLowerCase();
       return state.runs.filter((run) => {
         if (state.filter !== 'all' && run.status !== state.filter) return false;
+        const labelEntries = runLabelEntries(run);
+        if (state.labelFilter && !labelEntries.some(([key, value]) => `${key}:${value}` === state.labelFilter)) return false;
         if (!query) return true;
-        return [run.run_id, run.project, run.failed_step]
+        return [run.run_id, run.project, run.failed_step, ...labelEntries.flatMap(([key, value]) => [key, value])]
           .filter(Boolean)
           .some((value) => String(value).toLowerCase().includes(query));
       });
@@ -1358,12 +1419,28 @@
       list.scrollTop = previousTop;
       $('#projectName').textContent = state.projectName || '当前项目';
       $('#versionText').textContent = `v${state.retraceVersion} · 仅本机`;
-      $$('.chip').forEach((button) => button.classList.toggle('active', button.dataset.filter === state.filter));
+      $$('[data-filter]').forEach((button) => button.classList.toggle('active', button.dataset.filter === state.filter));
+
+      const labelFilters = $('#labelFilters');
+      const labelOptions = collectLabelFilters();
+      if (state.labelFilter && !labelOptions.some(([text]) => text === state.labelFilter)) state.labelFilter = '';
+      if (!labelOptions.length) {
+        labelFilters.hidden = true;
+        labelFilters.innerHTML = '';
+      } else {
+        labelFilters.hidden = false;
+        labelFilters.innerHTML = `<button class="chip ${state.labelFilter ? '' : 'active'}" type="button" data-label-filter="">全部标签</button>` +
+          labelOptions.map(([text, count]) => `<button class="chip ${state.labelFilter === text ? 'active' : ''}" type="button" data-label-filter="${esc(text)}">${esc(text)} · ${count}</button>`).join('');
+      }
     }
 
     function runItemHTML(run) {
       const active = run.run_id === state.selectedRunId;
       const failed = run.failed_step ? `<span class="run-meta-fail">失败于 ${esc(run.failed_step)}</span>` : '';
+      const labelEntries = runLabelEntries(run);
+      const labelChips = labelEntries.length
+        ? `<span class="run-item-labels">${labelEntries.slice(0, 3).map(([key, value]) => `<span class="run-item-label">${esc(key)}:${esc(value)}</span>`).join('')}${labelEntries.length > 3 ? `<span class="run-item-label more">+${labelEntries.length - 3}</span>` : ''}</span>`
+        : '';
       return `<button class="run-item ${active ? 'active' : ''}" type="button" data-run-id="${esc(run.run_id)}" aria-pressed="${active}">
         <span class="run-top">
           ${statusDot(run.status)}
@@ -1372,6 +1449,7 @@
         </span>
         <span class="run-id">${esc(run.run_id)}</span>
         <span class="run-meta"><span>${esc(run.step_count ?? 0)} 步</span><span>${esc(formatDuration(run.duration_ms))}</span>${failed}</span>
+        ${labelChips}
       </button>`;
     }
 
@@ -1560,21 +1638,69 @@
       return outputTabHTML(step, run, index);
     }
 
+    function logHighlightHTML(text, query) {
+      const value = String(text || '');
+      const needle = String(query || '').trim();
+      if (!needle) return { html: esc(value), hits: 0, capped: false };
+      const lowerText = value.toLowerCase();
+      const lowerNeedle = needle.toLowerCase();
+      let position = 0;
+      let searchFrom = 0;
+      let hits = 0;
+      let capped = false;
+      const parts = [];
+      while (true) {
+        const found = lowerText.indexOf(lowerNeedle, searchFrom);
+        if (found === -1) break;
+        if (hits >= 500) { capped = true; break; }
+        parts.push(esc(value.slice(position, found)));
+        parts.push(`<mark class="log-hit">${esc(value.slice(found, found + needle.length))}</mark>`);
+        position = found + needle.length;
+        searchFrom = position;
+        hits += 1;
+      }
+      parts.push(esc(value.slice(position)));
+      return { html: parts.join(''), hits, capped };
+    }
+
+    function updateLogHighlight() {
+      const pre = $('#logPre');
+      if (!pre || !state.run) return;
+      const key = logKey(state.run.run_id, state.selectedStep, state.logTab, state.logTail);
+      const entry = state.logCache.get(key);
+      if (!entry || entry.loading || entry.error || !entry.text) return;
+      const result = logHighlightHTML(entry.text, state.logSearch);
+      pre.innerHTML = result.html;
+      const count = $('#logHitCount');
+      if (count) {
+        const query = state.logSearch.trim();
+        count.textContent = query ? (result.hits ? `${result.hits}${result.capped ? '+' : ''} 处` : '无匹配') : '';
+      }
+    }
+
     function outputTabHTML(step, run, index) {
-      const cacheKey = `${run.run_id}:${index}:${state.logTab}`;
+      const tailMode = state.logTail;
+      const cacheKey = logKey(run.run_id, index, state.logTab, tailMode);
       const entry = state.logCache.get(cacheKey);
-      const hasEntry = Boolean(entry && !entry.loading && !entry.error);
+      const logsOmitted = Boolean(entry && entry.omitted);
+      const hasEntry = Boolean(entry && !entry.loading && !entry.error && !entry.omitted);
 
       let logBody;
       const logName = state.logTab === 'stdout' ? '标准输出' : '标准错误';
-      if (!entry || entry.loading) {
+      if (logsOmitted) {
+        logBody = `<div class="log-view"><div class="log-empty">${icon('terminal')}<span>隐私模式：本次运行未保存${logName}日志；退出码、耗时和文件哈希仍然保留。</span></div></div>`;
+      } else if (!entry || entry.loading) {
         logBody = `<div class="log-view"><div class="log-empty"><span class="loader"></span><span>正在读取${logName}日志…</span></div></div>`;
       } else if (entry.error) {
         logBody = `<div class="alert error">${icon('alert')}<span>无法读取日志：${esc(entry.error)}</span></div>`;
       } else if (!entry.text || !entry.text.trim()) {
         logBody = `<div class="log-view"><div class="log-empty">${icon('terminal')}<span>这个步骤没有${logName}内容</span></div></div>`;
       } else {
-        logBody = `<div class="log-view" id="logView"><pre>${esc(entry.text)}</pre></div>`;
+        const highlighted = logHighlightHTML(entry.text, state.logSearch);
+        const hitCount = state.logSearch.trim()
+          ? (highlighted.hits ? `${highlighted.hits}${highlighted.capped ? '+' : ''} 处` : '无匹配')
+          : '';
+        logBody = `<div class="log-view ${state.logWrap ? '' : 'nowrap'}" id="logView"><pre id="logPre">${highlighted.html}</pre></div>`;
       }
 
       const warnings = [];
@@ -1595,9 +1721,18 @@
             <button class="${state.logTab === 'stderr' ? 'active' : ''}" data-log-tab="stderr" type="button">${icon('terminal')} 标准错误</button>
           </div>
           <span class="log-size">${hasEntry ? esc(formatBytes(entry.size)) : ''}</span>
-          <button class="btn btn-ghost btn-sm" data-copy-log type="button" ${hasEntry ? '' : 'disabled'}>${icon('copy')} 复制日志</button>
+          ${hasEntry && entry.truncated ? `<div class="segmented" role="group" aria-label="日志显示位置">
+            <button class="${tailMode ? '' : 'active'}" data-log-edge="head" type="button">开头</button>
+            <button class="${tailMode ? 'active' : ''}" data-log-edge="tail" type="button">末尾</button>
+          </div>` : ''}
+          <div class="log-search">
+            <input class="log-search-input" id="logSearchInput" type="search" placeholder="在日志里查找" value="${esc(state.logSearch)}" autocomplete="off" spellcheck="false" aria-label="在日志里查找" ${hasEntry ? '' : 'disabled'}>
+            <span class="log-hit-count" id="logHitCount">${esc(hasEntry && entry && entry.text && state.logSearch.trim() ? (() => { const h = logHighlightHTML(entry.text, state.logSearch); return h.hits ? `${h.hits}${h.capped ? '+' : ''} 处` : '无匹配'; })() : '')}</span>
+          </div>
+          <button class="btn btn-ghost btn-sm" data-log-wrap type="button" aria-pressed="${state.logWrap}" title="切换日志自动换行">${icon('wrap')} ${state.logWrap ? '关闭换行' : '自动换行'}</button>
+          <button class="btn btn-ghost btn-sm" data-copy-log type="button" ${hasEntry ? '' : 'disabled'}>${icon('copy')} ${tailMode && entry && entry.truncated ? '复制末尾' : '复制日志'}</button>
         </div>
-        ${hasEntry && entry.truncated ? `<div class="log-note">${icon('alert')} 日志超过 2 MiB，仅显示前 2 MiB；完整内容在运行目录里。</div>` : ''}
+        ${hasEntry && entry.truncated ? `<div class="log-note">${icon('alert')} 日志超过 2 MiB，当前显示${tailMode ? '末尾' : '开头'} 2 MiB；可切换另一端，完整内容在运行目录里。</div>` : ''}
         ${logBody}`;
     }
 
@@ -1693,7 +1828,7 @@
           || summary?.status !== state.run?.status;
 
         if (needsReload) {
-          await loadRun(target, { step, silent: true, refreshLogs: silent && summary?.status === 'running' });
+          await loadRun(target, { step: sameRun ? null : step, silent: true, refreshLogs: silent && summary?.status === 'running' });
         } else {
           renderSidebar();
           renderTopbar();
@@ -1707,6 +1842,7 @@
 
     async function loadRun(runId, { step = null, silent = false, refreshLogs = false } = {}) {
       const requestId = ++state.runRequestId;
+      const runChanged = runId !== state.selectedRunId;
       if (!silent || !state.run) {
         state.loadingRun = true;
         renderTopbar();
@@ -1716,6 +1852,10 @@
       try {
         const run = await fetchJSON(`/api/runs/${encodeURIComponent(runId)}`);
         if (requestId !== state.runRequestId) return;
+        if (runChanged) {
+          state.logSearch = '';
+          state.logWrap = true;
+        }
         state.selectedRunId = runId;
         state.run = run;
         state.loadingRun = false;
@@ -1726,9 +1866,10 @@
         if (step !== null) {
           state.detailTab = 'output';
           state.logTab = 'stdout';
+          state.logTail = false;
         }
         if (refreshLogs) {
-          state.logCache.delete(`${run.run_id}:${state.selectedStep}:${state.logTab}`);
+          state.logCache.delete(logKey(run.run_id, state.selectedStep, state.logTab, state.logTail));
         }
         writeHash();
         render();
@@ -1748,6 +1889,9 @@
       state.selectedStep = 0;
       state.detailTab = 'output';
       state.logTab = 'stdout';
+      state.logTail = false;
+      state.logSearch = '';
+      state.logWrap = true;
       state.error = null;
       state.logCache.clear();
       loadRun(runId, { step: 0 });
@@ -1758,9 +1902,17 @@
       const stepIndex = state.selectedStep;
       if (!run || !Array.isArray(run.steps) || !run.steps[stepIndex]) return;
       const stream = state.logTab;
-      const key = `${run.run_id}:${stepIndex}:${stream}`;
+      const tailMode = state.logTail;
+      const key = logKey(run.run_id, stepIndex, stream, tailMode);
       const existing = state.logCache.get(key);
       if (existing && (existing.loading || existing.text !== undefined || existing.error)) return;
+
+      const step = run.steps[stepIndex];
+      if (run.logs_recorded === false || step.logs_recorded === false) {
+        state.logCache.set(key, { loading: false, omitted: true, text: '', size: 0 });
+        renderMain();
+        return;
+      }
 
       state.logCache.set(key, { loading: true });
       renderMain();
@@ -1768,10 +1920,12 @@
       if (STATIC_DATA) {
         const entry = STATIC_DATA.logs?.[run.run_id]?.[String(stepIndex)]?.[stream];
         if (entry) {
+          const truncated = Boolean(entry.truncated);
+          const text = tailMode && truncated ? (entry.tail_text ?? entry.text ?? '') : (entry.text || '');
           state.logCache.set(key, {
             loading: false,
-            text: entry.text || '',
-            truncated: Boolean(entry.truncated),
+            text,
+            truncated,
             size: Number(entry.size || 0),
           });
         } else {
@@ -1782,7 +1936,8 @@
       }
 
       try {
-        const response = await fetch(`/api/runs/${encodeURIComponent(run.run_id)}/steps/${stepIndex}/${stream}`, { cache: 'no-store' });
+        const logUrl = `/api/runs/${encodeURIComponent(run.run_id)}/steps/${stepIndex}/${stream}${tailMode ? '?tail=1' : ''}`;
+        const response = await fetch(logUrl, { cache: 'no-store' });
         if (!response.ok) {
           let message = `${response.status} ${response.statusText}`;
           try {
@@ -1803,7 +1958,7 @@
         state.logCache.set(key, { loading: false, error: error.message });
       }
 
-      if (state.selectedRunId === run.run_id && state.selectedStep === stepIndex && state.logTab === stream) {
+      if (state.selectedRunId === run.run_id && state.selectedStep === stepIndex && state.logTab === stream && state.logTail === tailMode) {
         renderMain();
       }
     }
@@ -1815,11 +1970,13 @@
       const nextStep = Number.isInteger(parsedStep) ? parsedStep : 0;
       if (runId !== state.selectedRunId) {
         state.logCache.clear();
+        state.logTail = false;
         loadRun(runId, { step: nextStep });
       } else if (nextStep !== state.selectedStep && state.run?.steps?.[nextStep]) {
         state.selectedStep = nextStep;
         state.detailTab = 'output';
         state.logTab = 'stdout';
+        state.logTail = false;
         renderMain();
         loadCurrentLog();
       }
@@ -1858,7 +2015,7 @@
     function copyCurrentLog() {
       const run = state.run;
       if (!run) return;
-      const key = `${run.run_id}:${state.selectedStep}:${state.logTab}`;
+      const key = logKey(run.run_id, state.selectedStep, state.logTab, state.logTail);
       const entry = state.logCache.get(key);
       if (!entry || entry.loading) {
         toast('日志还在加载');
@@ -2077,6 +2234,13 @@
         }
       }
 
+      const labelFilterButton = target.closest('[data-label-filter]');
+      if (labelFilterButton) {
+        state.labelFilter = labelFilterButton.dataset.labelFilter || '';
+        renderSidebar();
+        return;
+      }
+
       const filterButton = target.closest('[data-filter]');
       if (filterButton) {
         state.filter = filterButton.dataset.filter;
@@ -2095,6 +2259,7 @@
         state.selectedStep = Number(stepButton.dataset.stepIndex);
         state.detailTab = 'output';
         state.logTab = 'stdout';
+        state.logTail = false;
         writeHash();
         renderMain();
         loadCurrentLog();
@@ -2112,6 +2277,24 @@
       const logTab = target.closest('[data-log-tab]');
       if (logTab) {
         state.logTab = logTab.dataset.logTab;
+        state.logTail = false;
+        renderMain();
+        loadCurrentLog();
+        return;
+      }
+
+      const wrapButton = target.closest('[data-log-wrap]');
+      if (wrapButton) {
+        state.logWrap = !state.logWrap;
+        renderMain();
+        return;
+      }
+
+      const logEdge = target.closest('[data-log-edge]');
+      if (logEdge) {
+        const nextTail = logEdge.dataset.logEdge === 'tail';
+        if (state.logTail === nextTail) return;
+        state.logTail = nextTail;
         renderMain();
         loadCurrentLog();
         return;
@@ -2150,6 +2333,12 @@
       $('#searchInput').addEventListener('input', (event) => {
         state.search = event.target.value;
         renderSidebar();
+      });
+      document.addEventListener('input', (event) => {
+        if (event.target && event.target.id === 'logSearchInput') {
+          state.logSearch = event.target.value;
+          updateLogHighlight();
+        }
       });
       $('#refreshBtn').addEventListener('click', () => refreshAll());
       $('#liveBtn').addEventListener('click', () => {

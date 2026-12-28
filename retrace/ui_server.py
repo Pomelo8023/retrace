@@ -7,6 +7,7 @@ executes commands or mutates run state.
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import re
 import sys
@@ -40,6 +41,26 @@ _EXPORT_ROUTE = re.compile(r"^/api/runs/([^/]+)/export$")
 _DIFF_ROUTE = re.compile(r"^/api/runs/([^/]+)/diff/([^/]+)$")
 
 
+def host_header_allowed(value: str | None) -> bool:
+    """Allow loopback names and IP literals only, blocking DNS rebinding."""
+    if not value:
+        return False
+    try:
+        hostname = urllib.parse.urlsplit("//" + value).hostname
+    except ValueError:
+        return False
+    if not hostname:
+        return False
+    lower = hostname.lower().rstrip(".")
+    if lower == "localhost" or lower.endswith(".localhost"):
+        return True
+    try:
+        ipaddress.ip_address(lower)
+    except ValueError:
+        return False
+    return True
+
+
 class RetraceUIHandler(BaseHTTPRequestHandler):
     server_version = f"RetraceUI/{RETRACE_VERSION}"
     sys_version = ""
@@ -52,6 +73,12 @@ class RetraceUIHandler(BaseHTTPRequestHandler):
             super().log_message(format, *args)
 
     def do_GET(self) -> None:
+        if not host_header_allowed(self.headers.get("Host")):
+            if urllib.parse.urlsplit(self.path).path.startswith("/api/"):
+                return self._send_json({"error": "forbidden host"}, status=403)
+            return self._send_text(
+                "Forbidden host", "text/plain; charset=utf-8", status=403
+            )
         try:
             self._route()
         except RetraceError as exc:
@@ -121,7 +148,9 @@ class RetraceUIHandler(BaseHTTPRequestHandler):
             run_id = urllib.parse.unquote(match.group(1))
             step_index = int(match.group(2))
             stream = match.group(3)
-            return self._serve_log(run_id, step_index, stream)
+            query = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+            tail = query.get("tail", ["0"])[0].lower() in ("1", "true", "yes")
+            return self._serve_log(run_id, step_index, stream, tail=tail)
 
         match = _EXPORT_ROUTE.match(path)
         if match:
@@ -158,7 +187,9 @@ class RetraceUIHandler(BaseHTTPRequestHandler):
             },
         )
 
-    def _serve_log(self, run_id: str, step_index: int, stream: str) -> None:
+    def _serve_log(
+        self, run_id: str, step_index: int, stream: str, tail: bool = False
+    ) -> None:
         run = load_run(self.server.project_root, run_id)
         steps = run.get("steps", [])
         if step_index < 0 or step_index >= len(steps):
@@ -180,13 +211,13 @@ class RetraceUIHandler(BaseHTTPRequestHandler):
         try:
             size = path.stat().st_size
             with path.open("rb") as handle:
-                data = handle.read(MAX_LOG_BYTES + 1)
+                if tail and size > MAX_LOG_BYTES:
+                    handle.seek(size - MAX_LOG_BYTES)
+                data = handle.read(MAX_LOG_BYTES)
         except OSError as exc:
             raise RetraceError(f"cannot read {stream} log: {exc}") from exc
 
-        truncated = len(data) > MAX_LOG_BYTES
-        if truncated:
-            data = data[:MAX_LOG_BYTES]
+        truncated = size > len(data)
         text = data.decode("utf-8", errors="replace")
         self._send_bytes(
             text.encode("utf-8"),
@@ -194,6 +225,7 @@ class RetraceUIHandler(BaseHTTPRequestHandler):
             extra_headers={
                 "X-Retrace-Truncated": "true" if truncated else "false",
                 "X-Retrace-Size": str(size),
+                "X-Retrace-Mode": "tail" if tail else "head",
             },
         )
 
@@ -329,5 +361,6 @@ __all__ = [
     "MAX_LOG_BYTES",
     "RetraceHTTPServer",
     "create_ui_server",
+    "host_header_allowed",
     "serve_ui",
 ]

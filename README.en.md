@@ -61,9 +61,9 @@ Wrap a script or scheduled job in a lightweight black box: every run records com
 > Windows 10 / 11 (64-bit). Python and all runtime dependencies are bundled inside the executable.
 
 1. **Download** `Retrace.exe` from the [latest GitHub Release](https://github.com/Pomelo8023/retrace/releases/latest) (direct link: <https://github.com/Pomelo8023/retrace/releases/latest/download/Retrace.exe>).
-2. **Double-click it.** Your browser opens the Chinese desktop console at `http://127.0.0.1:xxxxx/`. If SmartScreen says “Windows protected your PC”, choose **More info → Run anyway** — normal for an unsigned open-source executable.
+2. **Double-click it.** Your browser opens the Chinese desktop console at `http://127.0.0.1:xxxxx/`. On first launch a dismissible “第一次用？三步就够” (three steps to get started) guide appears at the top; click **知道了** to hide it permanently. If SmartScreen says “Windows protected your PC”, choose **More info → Run anyway** — normal for an unsigned open-source executable.
 3. **Look at the sample first.** Click **打开示例运行记录**: three bundled runs (passed, failed, fixed by rerun) open in the Chinese record viewer with steps, logs, exit codes, hashes and rerun lineage.
-4. **Run your own task.** Back on the home page, type one command per line (for example `echo hello > hello.txt`) and click **开始运行并查看**, or paste an existing project folder path in card 3. Click **退出桌面版** in the top-right corner when finished.
+4. **Run your own task.** Back on the home page, type one command per line (for example `echo hello > hello.txt`) and click **开始运行并查看**, or paste an existing project folder path in card 3. Card 5, **最近的运行**, then lists the most recent runs; click one to open its details directly. Finishing a task opens that exact run, and a failed run jumps straight to the failed step with its error shown; edit the command and click again to retry. Click **退出桌面版** in the top-right corner when finished.
 
 Data stays in `%LOCALAPPDATA%\Retrace\workspace` on your PC. Closing the browser tab does not stop the program; double-click `Retrace.exe` again to reopen the console, or use the exit button to stop both the viewer and mobile access.
 
@@ -87,25 +87,27 @@ A Chinese-first desktop console, responsive record viewer and mobile read-only v
 
 | Use case | What it does |
 | :--- | :--- |
-| **Beginner desktop app** | Double-click `Retrace.exe` for the Chinese console: bundled demo runs, a form to run multi-step tasks without a terminal, open an existing project folder, and one-click read-only mobile access. |
+| **Beginner desktop app** | Double-click `Retrace.exe` for the Chinese console: bundled demo runs, a form to run multi-step tasks without a terminal, open an existing project folder, and one-click read-only mobile access. A **Recent runs** list on the home page opens any run with one click, shows a compact summary (run count, pass rate, failures and top failed step), marks failed steps clearly, and lets you edit the command and retry. |
 | **Record & trace** | `retrace run` executes steps in order and stops on first failure; records command, duration, exit code, stdout/stderr, declared inputs/outputs and SHA-256 under `.retrace/runs/<run-id>/`. |
 | **Compare & rerun** | The viewer has an in-page **Compare** dialog for side-by-side run comparison (online viewer only; the offline report omits it); `retrace diff` compares two runs semantically; `retrace rerun --from` resumes from a chosen step; `retrace export` zips a run. |
 | **Labels & branches** | `retrace run --label KEY=VALUE` tags runs; `retrace branch <run-id> --reason "..."` forks a new run with inherited labels plus `parent_run_id` / `branch_reason`; `retrace list/search --label` filters; `diff` reports `label_changes`. |
-| **Log redaction** | Common secret shapes (GitHub/AWS/Slack/OpenAI-style tokens, `Bearer`, URL credentials and `password=` / `token=` / `secret=` assignments) are replaced with `[REDACTED]`; add custom regexes via `--redact` or manifest `"redact"`. Commands, stdout/stderr, errors, `run.json` and the saved `manifest.json` are scrubbed. |
+| **Log redaction & privacy mode** | Common secret shapes (GitHub/AWS/Slack/OpenAI-style tokens, `Bearer`, URL credentials and `password=` / `token=` / `secret=` assignments) are replaced with `[REDACTED]`; in normal mode, complete lines/chunks are redacted before being written to disk while the command runs, followed by a full post-step scan as a safety net; add custom regexes via `--redact` or manifest `"redact"`. For stricter privacy, use `retrace run --no-logs`, manifest `"record_logs": false`, or the desktop **Privacy mode** checkbox: stdout/stderr are not saved, while command, exit code, timing, input/output hashes and comparisons remain. Viewer, offline report and MCP clearly state that logs were omitted. |
 | **Watch & completion** | `retrace watch retrace.json` polls the manifest, declared step `inputs` and `--path` files and reruns on change; `retrace completion bash\|zsh\|fish\|powershell` prints shell completions. |
-| **Local Trace Viewer** | `retrace ui` serves a local read-only viewer: dark glass UI, search/status filters, summary cards, step timeline, logs/hashes/raw records, ZIP export, 5-second silent refresh, and keyboard shortcuts. |
-| **Offline HTML report** | `retrace report` writes a single HTML file with run records and stdout/stderr logs embedded; no server or network needed, easy to attach to an issue or send to a teammate. |
+| **Search & cleanup** | `retrace search` searches run IDs, commands, stdout and stderr (with status/since filters and JSON output); `retrace list --status/--limit/--json` filters runs; `retrace stats` summarizes pass rate, failed steps, recorded duration and state size (`--json` for scripts); `retrace prune --keep N` removes old runs after confirmation (`--yes` for scripts, `--dry-run` to preview); `retrace run --dry-run` prints the plan without executing anything. |
+| **Local Trace Viewer** | `retrace ui` serves a local read-only viewer: dark glass UI, keyword search plus status and label filters, summary cards, step timeline, logs/hashes/raw records. Logs support highlighted search, copy, wrap toggle, and a **head / tail 2 MiB** switch for logs over 2 MiB; ZIP export, 5-second silent refresh, and keyboard shortcuts. |
+| **Offline HTML report** | `retrace report` writes a single HTML file with run records and stdout/stderr logs embedded (large logs include both head and tail windows with the same switch); no server or network needed, easy to attach to an issue or send to a teammate. |
 | **Local-first & zero deps** | Runs on the Python 3.9+ standard library only; state stays in `.retrace/` inside your project and is never uploaded. |
-| **Read-only by design** | The viewer exposes `GET` endpoints only and binds `127.0.0.1` by default; log paths are contained in the run directory, capped at 2 MiB per stream, with CSP, `nosniff`, `X-Frame-Options: DENY` and other safety headers. |
+| **Beginner diagnostics** | `retrace doctor` performs read-only checks of Python, project write access, `retrace.json` validity, `.retrace` / `.gitignore` state and viewer port availability; exits 0 when there are no failures, 1 otherwise, with `--json` support. `--fix` only creates the safe `.retrace/.gitignore` file and never edits manifests or ports. |
+| **Read-only by design** | The viewer exposes `GET` endpoints only and binds `127.0.0.1` by default; log paths are contained in the run directory, capped at 2 MiB per stream, with CSP, `nosniff`, `X-Frame-Options: DENY` and other safety headers. The viewer and desktop console only accept `localhost` or IP-literal `Host` headers, rejecting unknown hostnames to block DNS rebinding. |
 
 > [!NOTE]
-> **Scope**: v0.6 targets linear shell steps and cron jobs, stopping on first failure. It is not a DAG workflow platform: no parallel scheduling, container isolation, accounts, or SaaS. Reruns and branches are a convenience, not a hermetic replay — they do not restore missing inputs or undo side effects. Redaction happens after each step process exits; it is not a sandbox during execution, so do not rely on it for highly sensitive credentials.
+> **Scope**: v0.7 targets linear shell steps and cron jobs, stopping on first failure. It is not a DAG workflow platform: no parallel scheduling, container isolation, accounts, or SaaS. Reruns and branches are a convenience, not a hermetic replay — they do not restore missing inputs or undo side effects. Normal redaction streams complete lines/chunks to disk and performs a full post-step scan as a safety net; multi-line custom patterns or very long newline-free chunks may still appear briefly before that final scan, so it is not a sandbox. For highly sensitive output, use `--no-logs` / `"record_logs": false` instead.
 
 ---
 
 ## Preview
 
-### Desktop console · Chinese home page with four cards
+### Desktop console · Chinese home page with five cards
 
 <p align="center">
   <img src="docs/images/desktop-hub.png" width="960" alt="Retrace Chinese desktop console: demo runs, task form, open project and mobile access card">
@@ -154,6 +156,8 @@ python3 -m retrace run examples/hello/retrace.json
 python3 -m retrace list --project examples/hello --status passed --limit 5
 python3 -m retrace run examples/hello/retrace.json --dry-run
 python3 -m retrace search "hello" --project examples/hello --since 7d
+python3 -m retrace doctor --project examples/hello
+python3 -m retrace stats --project examples/hello
 python3 -m retrace prune --project examples/hello --keep 20 --dry-run
 python3 -m retrace run examples/hello/retrace.json --label stage=first --tag team=core
 python3 -m retrace list --project examples/hello --label stage=first
@@ -262,13 +266,13 @@ Open the [latest GitHub Release](https://github.com/Pomelo8023/retrace/releases/
 
 Open the [latest GitHub Release](https://github.com/Pomelo8023/retrace/releases/latest) and grab:
 
-- `retrace_local-0.6.2-py3-none-any.whl` — installable wheel
-- `retrace_local-0.6.2.tar.gz` — source archive
+- `retrace_local-0.7.0-py3-none-any.whl` — installable wheel
+- `retrace_local-0.7.0.tar.gz` — source archive
 
 Install and verify:
 
 ```bash
-python3 -m pip install retrace_local-0.6.2-py3-none-any.whl
+python3 -m pip install retrace_local-0.7.0-py3-none-any.whl
 retrace --version
 retrace init ./demo
 retrace run ./demo/retrace.json
@@ -298,11 +302,47 @@ retrace --version
 | **Android / iOS** | Read-only viewing | No app needed: open the LAN link from the desktop console in a mobile browser. Phones cannot record runs themselves. |
 
 > [!TIP]
-> **Verify checksums after downloading**: download only from [GitHub Releases](https://github.com/Pomelo8023/retrace/releases). Every release ships a `SHA256SUMS.txt`; on Windows PowerShell verify with `Get-FileHash .\Retrace.exe -Algorithm SHA256`. `retrace-local` is not on PyPI yet — install from Releases or source.
+> **Verify checksums after downloading**: download only from [GitHub Releases](https://github.com/Pomelo8023/retrace/releases). Every release ships a `SHA256SUMS.txt`; on Windows PowerShell verify with `Get-FileHash .\Retrace.exe -Algorithm SHA256`. `retrace-local` is not on PyPI yet — install from Releases or source. On first launch, SmartScreen may show “Windows protected your PC” / an unknown publisher because the free open-source executable is not code-signed; verify the official download, then choose **More info → Run anyway** and do not disable system security.
 
 ---
 
 ## FAQ
+
+<details>
+<summary><strong>Nothing happens after double-clicking Retrace.exe, or the browser does not open.</strong></summary>
+
+<br>
+
+Confirm you downloaded `Retrace.exe` (desktop GUI) from the official Releases page and verify it with `Get-FileHash .\Retrace.exe -Algorithm SHA256` against `SHA256SUMS.txt`. If an older desktop instance is still running, close it from its page or Task Manager and try again. For diagnostics, run `retrace-cli.exe desktop --no-open --port 8765` from the same Release in a terminal: it prints the local URL (for example `http://127.0.0.1:8765/`) and any startup error so you can open the URL manually. If local addresses fail in every browser, check whether security software blocks loopback or port 8765.
+
+</details>
+
+<details>
+<summary><strong>Why does a log over 2 MiB show only one section? Where is the full log?</strong></summary>
+
+<br>
+
+To avoid loading huge files into the browser at once, the viewer reads at most 2 MiB per request and offers a **head / tail** switch above the log; offline reports embed both windows too. The complete log always stays in `.retrace/runs/<run-id>/steps/.../stdout.log` and `stderr.log` inside the run directory, ready for a text editor, `tail`, or `Get-Content -Tail`. Use the in-log search box to highlight matches in the currently displayed window.
+
+</details>
+
+<details>
+<summary><strong>Will one corrupt run.json hide all my other runs?</strong></summary>
+
+<br>
+
+No. Lists, the desktop home page and offline reports skip any single `run.json` that cannot be parsed or validated, while every other run still appears. The detail endpoint for the damaged run returns an error without taking down the viewer or console. To repair it, inspect `.retrace/runs/<run-id>/run.json` for broken JSON; if you no longer need it, exit the desktop app and remove that run folder manually (back it up first).
+
+</details>
+
+<details>
+<summary><strong>How do I clean up old runs safely?</strong></summary>
+
+<br>
+
+Use `retrace prune --keep 20 --dry-run` to preview what would be removed, then `retrace prune --keep 20`; it prints how many runs will be permanently deleted and asks you to type `yes`. Scripts can pass `--yes` to skip the prompt. Without a TTY and without `--yes`, prune refuses and explains how to confirm, so automation cannot wipe runs accidentally. The desktop UI has no delete button; use the CLI, or back up and remove folders under `%LOCALAPPDATA%\Retrace\workspace\projects\<name>\.retrace\runs\` manually.
+
+</details>
 
 <details>
 <summary><strong>How is this different from Make / just / Task / cron logs?</strong></summary>
@@ -345,7 +385,7 @@ Yes: `retrace rerun <run-id> --from <step-id-or-1-based-number>` reuses the save
 
 <br>
 
-Since v0.6.0 Retrace ships built-in redaction for common token/password patterns, plus custom rules via `--redact` or manifest `"redact"`. It runs after each step exits and covers commands, stdout/stderr, errors, `cwd`, input/output paths, project name, labels, branch reason, `run.json` and the saved manifest, preserving non-UTF-8 log bytes (e.g. GBK) untouched; it is not a sandbox or a secrets vault — logs are briefly raw while the command runs, and unusual secret formats need your own regex. `env_allowlist` records only presence and SHA-256 of values (low-entropy values can be guessed) — **never put secrets there**. Review run directories and `report.html` before sharing.
+Since v0.6.0 Retrace ships built-in redaction for common token/password patterns, plus custom rules via `--redact` or manifest `"redact"`. Since v0.7.0 normal mode redacts complete lines/chunks while the command is running, writes only redacted data to the log file, and performs a full post-step scan as a safety net; it covers commands, stdout/stderr, errors, `cwd`, input/output paths, project name, labels, branch reason, `run.json` and the saved manifest, preserving non-UTF-8 log bytes (e.g. GBK) untouched. Multi-line custom patterns or very long newline-free chunks may still appear briefly before the final scan, so it is not a sandbox or a secrets vault — unusual secret formats need your own regex, and highly sensitive output should use the privacy mode (`--no-logs` / `"record_logs": false`). `env_allowlist` records only presence and SHA-256 of values (low-entropy values can be guessed) — **never put secrets there**. v0.7.0 adds a privacy mode: `retrace run --no-logs`, manifest `"record_logs": false`, `rerun` / `branch --no-logs`, or the desktop **Privacy mode** checkbox discards child stdout/stderr so raw output is never written to disk, while commands, exit codes, timing, input/output hashes and step status remain. Review run directories and `report.html` before sharing.
 
 </details>
 
@@ -409,6 +449,7 @@ That boundary is intentional: Retrace only records, inspects, compares, reruns a
 | `steps[].cwd` | No | Working directory, default `.`, must stay inside the project root. |
 | `steps[].timeout_seconds` | No | Positive per-step timeout; kills the whole process group on POSIX. |
 | `env_allowlist` | No | Records only presence and SHA-256 of the named env vars. |
+| `record_logs` | No | Default `true`; set to `false` to discard stdout/stderr while keeping command, exit code, timing and input/output hashes. `retrace run --no-logs` overrides it for one run. |
 
 Run directory layout:
 

@@ -118,6 +118,21 @@ class RetraceUITests(unittest.TestCase):
             self.assertEqual(status, 200)
             self.assertEqual(body.decode("utf-8"), "hello stderr\n")
 
+    def test_rejects_untrusted_host_header(self) -> None:
+        with self.server() as (base, _):
+            request = urllib.request.Request(
+                base + "/api/runs", headers={"Host": "evil.example"}
+            )
+            with self.assertRaises(urllib.error.HTTPError) as ctx:
+                urllib.request.urlopen(request, timeout=10)
+            self.assertEqual(ctx.exception.code, 403)
+
+            request = urllib.request.Request(
+                base + "/api/runs", headers={"Host": "localhost"}
+            )
+            with urllib.request.urlopen(request, timeout=10) as response:
+                self.assertEqual(response.status, 200)
+
     def test_large_log_is_truncated(self) -> None:
         with patch("retrace.ui_server.MAX_LOG_BYTES", 8), self.server() as (base, _):
             _, headers, body = self.get(
@@ -126,6 +141,31 @@ class RetraceUITests(unittest.TestCase):
             self.assertEqual(headers["X-Retrace-Truncated"], "true")
             self.assertEqual(headers["X-Retrace-Size"], "13")
             self.assertEqual(body, b"hello st")
+
+    def test_large_log_supports_tail_mode(self) -> None:
+        with patch("retrace.ui_server.MAX_LOG_BYTES", 8), self.server() as (base, _):
+            _, headers, body = self.get(
+                base + f"/api/runs/{self.run_id}/steps/0/stdout?tail=1"
+            )
+            self.assertEqual(headers["X-Retrace-Truncated"], "true")
+            self.assertEqual(headers["X-Retrace-Mode"], "tail")
+            self.assertEqual(headers["X-Retrace-Size"], "13")
+            self.assertEqual(body, b" stdout\n")
+
+            _, headers, body = self.get(
+                base + f"/api/runs/{self.run_id}/steps/0/stdout?tail=0"
+            )
+            self.assertEqual(headers["X-Retrace-Mode"], "head")
+            self.assertEqual(body, b"hello st")
+
+    def test_small_log_tail_mode_returns_full_text(self) -> None:
+        with self.server() as (base, _):
+            _, headers, body = self.get(
+                base + f"/api/runs/{self.run_id}/steps/0/stdout?tail=1"
+            )
+            self.assertEqual(headers["X-Retrace-Truncated"], "false")
+            self.assertEqual(headers["X-Retrace-Mode"], "tail")
+            self.assertEqual(body.decode("utf-8"), "hello stdout\n")
 
     def test_export_download_returns_zip(self) -> None:
         with self.server() as (base, _):

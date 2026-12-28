@@ -1,0 +1,216 @@
+"""Read-only environment and project diagnostics for Retrace."""
+
+from __future__ import annotations
+
+import os
+import platform
+import socket
+import sys
+from pathlib import Path
+from typing import Any
+
+from .core import (
+    MANIFEST_FILE,
+    RETRACE_VERSION,
+    STATE_DIR,
+    RetraceError,
+    ensure_state_gitignore,
+    list_runs,
+    load_manifest,
+)
+
+
+def _check(
+    name: str, status: str, message: str, hint: str | None = None
+) -> dict[str, Any]:
+    item: dict[str, Any] = {"name": name, "status": status, "message": message}
+    if hint:
+        item["hint"] = hint
+    return item
+
+
+def run_doctor(
+    project_root: Path | str, *, port: int = 8765, fix: bool = False
+) -> dict[str, Any]:
+    """Check runtime, project, manifest, state and local viewer port.
+
+    Read-only by default. With ``fix=True`` only the safe .retrace/.gitignore
+    state file is created; manifests and other project files are untouched.
+    """
+    if not isinstance(port, int) or isinstance(port, bool) or not 1 <= port <= 65535:
+        raise RetraceError("port must be between 1 and 65535")
+    root = Path(project_root).expanduser().resolve()
+    checks: list[dict[str, Any]] = []
+    fixes: list[str] = []
+
+    version = (
+        f"{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}"
+    )
+    system = platform.system() or "unknown"
+    machine = platform.machine() or ""
+    checks.append(
+        _check("python", "ok", f"Python {version} ({system} {machine})".rstrip())
+    )
+
+    if not root.exists():
+        checks.append(
+            _check(
+                "project",
+                "fail",
+                f"project directory does not exist: {root}",
+                "Check --project or create the directory first.",
+            )
+        )
+    elif not root.is_dir():
+        checks.append(
+            _check(
+                "project",
+                "fail",
+                f"project path is not a directory: {root}",
+                "Pass a directory with --project.",
+            )
+        )
+    elif not os.access(root, os.W_OK):
+        checks.append(
+            _check(
+                "project",
+                "fail",
+                f"project directory is not writable: {root}",
+                "Choose a writable folder or fix its permissions.",
+            )
+        )
+    else:
+        checks.append(_check("project", "ok", f"project directory is writable: {root}"))
+        manifest_path = root / MANIFEST_FILE
+        if manifest_path.is_file():
+            try:
+                _, manifest = load_manifest(manifest_path)
+                checks.append(
+                    _check(
+                        "manifest",
+                        "ok",
+                        f"{MANIFEST_FILE} is valid ({len(manifest['steps'])} step(s))",
+                    )
+                )
+            except RetraceError as exc:
+                checks.append(
+                    _check(
+                        "manifest",
+                        "fail",
+                        f"{MANIFEST_FILE} is invalid: {exc}",
+                        "Fix the JSON/fields, or run `retrace init` in a new folder.",
+                    )
+                )
+        else:
+            checks.append(
+                _check(
+                    "manifest",
+                    "warn",
+                    f"no {MANIFEST_FILE} found in this folder",
+                    "Run `retrace init` to create a starter manifest, or `retrace desktop` to use the Chinese GUI.",
+                )
+            )
+
+        state_dir = root / STATE_DIR
+        ignore = state_dir / ".gitignore"
+        if not state_dir.is_dir():
+            if fix:
+                ensure_state_gitignore(root)
+                if ignore.is_file():
+                    fixes.append("created .retrace/.gitignore")
+                    checks.append(
+                        _check(
+                            "state",
+                            "ok",
+                            "0 recorded run(s); created .retrace/.gitignore",
+                        )
+                    )
+                else:
+                    checks.append(
+                        _check(
+                            "state",
+                            "warn",
+                            "no .retrace directory yet; could not create .retrace/.gitignore",
+                            "Check project directory permissions, or run a task once.",
+                        )
+                    )
+            else:
+                checks.append(
+                    _check(
+                        "state",
+                        "warn",
+                        "no .retrace directory yet; no runs have been recorded here",
+                        "Run a task with `retrace run retrace.json`, use the desktop app, or pass `--fix`.",
+                    )
+                )
+        else:
+            try:
+                run_count = len(list_runs(root))
+            except RetraceError as exc:
+                run_count = 0
+                checks.append(
+                    _check(
+                        "state",
+                        "warn",
+                        f"could not read run state: {exc}",
+                        "Check permissions on .retrace/runs.",
+                    )
+                )
+            else:
+                if not ignore.is_file() and fix:
+                    ensure_state_gitignore(root)
+                    if ignore.is_file():
+                        fixes.append("created .retrace/.gitignore")
+                if ignore.is_file():
+                    checks.append(
+                        _check(
+                            "state",
+                            "ok",
+                            f"{run_count} recorded run(s); .retrace/.gitignore is present",
+                        )
+                    )
+                else:
+                    checks.append(
+                        _check(
+                            "state",
+                            "warn",
+                            f"{run_count} recorded run(s); .retrace/.gitignore is missing",
+                            "Run `retrace init`, a new run, or `retrace doctor --fix`; keep .retrace out of Git.",
+                        )
+                    )
+
+    probe = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        probe.bind(("127.0.0.1", port))
+    except OSError:
+        checks.append(
+            _check(
+                "viewer_port",
+                "warn",
+                f"127.0.0.1:{port} is already in use",
+                "If Retrace is already running, open its existing link; otherwise use `retrace ui --port <other>`.",
+            )
+        )
+    else:
+        checks.append(
+            _check(
+                "viewer_port", "ok", f"127.0.0.1:{port} is available for `retrace ui`"
+            )
+        )
+    finally:
+        probe.close()
+
+    fails = sum(1 for item in checks if item["status"] == "fail")
+    warnings = sum(1 for item in checks if item["status"] == "warn")
+    return {
+        "ok": fails == 0,
+        "version": RETRACE_VERSION,
+        "project": str(root),
+        "fails": fails,
+        "warnings": warnings,
+        "fixes": fixes,
+        "checks": checks,
+    }
+
+
+__all__ = ["run_doctor"]

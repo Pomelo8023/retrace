@@ -257,6 +257,8 @@ def _read_log(
 
     run = load_run(project, run_id)
     step = _find_step(run.get("steps", []), args.get("step"))
+    if run.get("logs_recorded") is False or step.get("logs_recorded") is False:
+        raise RetraceError("logs were not recorded for this run (privacy mode)")
     relative = step.get(f"{stream}_path")
     if not isinstance(relative, str) or not relative:
         raise RetraceError(f"{stream} log not found for step {step.get('id')}")

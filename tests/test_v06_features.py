@@ -527,6 +527,36 @@ class RetraceV06Tests(unittest.TestCase):
         self.assertEqual(unchanged.read_bytes(), original)
         self.assertFalse(unchanged.with_name("unchanged.log.redact.tmp").exists())
 
+    def test_cli_parser_options_match_completions(self) -> None:
+        import argparse
+
+        from retrace.cli import build_parser
+        from retrace.completions import COMMAND_OPTIONS, COMMANDS
+
+        parser = build_parser()
+        subparsers = next(
+            action
+            for action in parser._actions
+            if isinstance(action, argparse._SubParsersAction)
+        )
+        choices = subparsers.choices
+        self.assertEqual(set(choices), set(COMMANDS.split()))
+        self.assertEqual(set(choices), set(COMMAND_OPTIONS))
+        for command, command_parser in choices.items():
+            actual = sorted(
+                {
+                    option
+                    for action in command_parser._actions
+                    for option in action.option_strings
+                    if option not in ("-h", "--help")
+                }
+            )
+            self.assertEqual(
+                actual,
+                sorted(COMMAND_OPTIONS[command]),
+                f"completion options out of sync for {command}",
+            )
+
     def test_watch_survives_transient_manifest_errors(self) -> None:
         input_file = self.root / "input.txt"
         input_file.write_text("one", encoding="utf-8")
@@ -554,18 +584,20 @@ class RetraceV06Tests(unittest.TestCase):
             if sleeps["count"] == 1:
                 manifest.write_text("{ not valid json", encoding="utf-8")
             elif sleeps["count"] == 2:
+                manifest.write_text("{ still not valid json", encoding="utf-8")
+            elif sleeps["count"] == 3:
                 manifest.write_text(original_manifest, encoding="utf-8")
-                input_file.write_text("two", encoding="utf-8")
+                input_file.write_text("two changed", encoding="utf-8")
 
         result = watch_manifest(
             manifest,
             interval=0.05,
-            max_polls=2,
+            max_polls=3,
             sleep_fn=sleep_fn,
             on_run=lambda run, changed: events.append((run, changed)),
             on_error=errors.append,
         )
-        self.assertEqual(len(errors), 1)
+        self.assertEqual(len(errors), 2)
         self.assertIn("not valid JSON", errors[0])
         self.assertEqual(len(result), 1)
         self.assertEqual(result[0]["status"], "passed")

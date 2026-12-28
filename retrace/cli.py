@@ -27,9 +27,11 @@ from .core import (
     run_manifest,
     run_summary,
 )
+from .doctor import run_doctor
 from .redact import build_rules
 from .report import render_report
 from .search import search_runs
+from .stats import compute_stats
 from .ui_server import serve_ui
 from .watch import watch_manifest, watched_files
 
@@ -38,6 +40,26 @@ def _fmt_status(status: str) -> str:
     return {"passed": "passed", "failed": "failed", "running": "running"}.get(
         status, status
     )
+
+
+def _format_duration_ms(value: float) -> str:
+    milliseconds = max(0, int(value))
+    if milliseconds < 1000:
+        return f"{milliseconds}ms"
+    seconds = milliseconds / 1000
+    if seconds < 60:
+        return f"{seconds:.1f}s"
+    minutes, remainder = divmod(int(seconds), 60)
+    return f"{minutes}m {remainder}s"
+
+
+def _format_bytes(value: int) -> str:
+    size = float(max(0, value))
+    for unit in ("B", "KiB", "MiB", "GiB"):
+        if size < 1024 or unit == "GiB":
+            return f"{int(size)} {unit}" if unit == "B" else f"{size:.1f} {unit}"
+        size /= 1024
+    return f"{size:.1f} GiB"
 
 
 def _project_dir(raw: str) -> Path:
@@ -76,6 +98,8 @@ def print_run_summary(run: dict[str, Any]) -> None:
             print(f"      warning: declared output matched nothing: {pattern}")
     if run.get("failed_step"):
         print(f"Failed step: {run['failed_step']}")
+    if run.get("logs_recorded") is False:
+        print("Logs: omitted (privacy mode)")
 
 
 def print_run_detail(run: dict[str, Any], project_root: Path) -> None:
@@ -86,6 +110,8 @@ def print_run_detail(run: dict[str, Any], project_root: Path) -> None:
     print(f"Started: {run.get('started_at')}")
     print(f"Ended: {run.get('ended_at')}")
     print(f"Retrace: {run.get('retrace_version')}")
+    if run.get("logs_recorded") is False:
+        print("Logs: omitted (privacy mode)")
     print(f"Run directory: {run_dir}")
     if isinstance(run.get("labels"), dict) and run["labels"]:
         print(
@@ -255,6 +281,10 @@ def cmd_run(args: argparse.Namespace) -> int:
                     for key, value in normalize_labels(merged_labels).items()
                 )
             )
+        if args.no_logs or manifest.get("record_logs") is False:
+            print(
+                "Logs: omitted (privacy mode; exit codes, timing and hashes are kept)"
+            )
         for index, step in enumerate(steps, start=1):
             print(
                 f"  [{index}/{len(steps)}] {step.get('id', '?')}: {step.get('run', '-')}"
@@ -274,7 +304,10 @@ def cmd_run(args: argparse.Namespace) -> int:
     try:
         labels = _parse_label_args(args.labels)
         run = run_manifest(
-            manifest_path, labels=labels, redact_patterns=args.redact or None
+            manifest_path,
+            labels=labels,
+            redact_patterns=args.redact or None,
+            record_logs=False if args.no_logs else None,
         )
     except RetraceError as exc:
         print(f"error: {exc}", file=sys.stderr)
@@ -370,6 +403,25 @@ def cmd_search(args: argparse.Namespace) -> int:
 def cmd_prune(args: argparse.Namespace) -> int:
     try:
         project_root = _project_dir(args.project)
+        if not args.dry_run and not args.yes:
+            preview = prune_runs(project_root, keep=args.keep, dry_run=True)
+            count = len(preview["removed"])
+            if count:
+                is_tty = bool(getattr(sys.stdin, "isatty", lambda: False)())
+                if not is_tty:
+                    print(
+                        f"error: would remove {count} run(s); re-run with --yes to confirm.",
+                        file=sys.stderr,
+                    )
+                    return 2
+                print(
+                    f"This will permanently remove {count} run(s); keeping the newest "
+                    f"{len(preview['kept'])} (keep={args.keep})."
+                )
+                answer = input("Type yes to continue: ").strip().lower()
+                if answer not in ("y", "yes"):
+                    print("Cancelled; nothing was removed.")
+                    return 1
         result = prune_runs(project_root, keep=args.keep, dry_run=args.dry_run)
     except RetraceError as exc:
         print(f"error: {exc}", file=sys.stderr)
@@ -438,6 +490,7 @@ def cmd_rerun(args: argparse.Namespace) -> int:
             reason=args.reason,
             labels=labels,
             redact_patterns=args.redact or None,
+            record_logs=False if args.no_logs else None,
         )
     except RetraceError as exc:
         print(f"error: {exc}", file=sys.stderr)
@@ -462,6 +515,7 @@ def cmd_branch(args: argparse.Namespace) -> int:
             reason=args.reason,
             labels=labels,
             redact_patterns=args.redact or None,
+            record_logs=False if args.no_logs else None,
         )
     except RetraceError as exc:
         print(f"error: {exc}", file=sys.stderr)
@@ -531,6 +585,72 @@ def cmd_completion(args: argparse.Namespace) -> int:
         return 2
     print(script, end="")
     return 0
+
+
+def cmd_stats(args: argparse.Namespace) -> int:
+    try:
+        project_root = _project_dir(args.project)
+        stats = compute_stats(project_root)
+    except RetraceError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    if args.json:
+        print(json.dumps(stats, ensure_ascii=False, indent=2))
+        return 0
+    by_status = stats["by_status"]
+    print(f"Project: {stats['project']}")
+    print(
+        "Runs: "
+        f"{stats['total_runs']} "
+        f"(passed {by_status.get('passed', 0)}, "
+        f"failed {by_status.get('failed', 0)}, "
+        f"running {by_status.get('running', 0)})"
+    )
+    print(f"Pass rate: {stats['pass_rate']:.1f}%")
+    print(
+        f"Steps: {stats['total_steps']} total, "
+        f"{_format_duration_ms(stats['total_step_time_ms'])} recorded step time"
+    )
+    print(f"State size: {_format_bytes(stats['storage_bytes'])}")
+    if stats["failed_steps"]:
+        print("Top failed steps:")
+        for item in stats["failed_steps"]:
+            print(f"  {item['step']}: {item['count']}")
+    latest = stats.get("latest_run")
+    if isinstance(latest, dict):
+        print(
+            "Latest run: "
+            f"{latest.get('run_id')} ({latest.get('status')}, "
+            f"{latest.get('step_count', 0)} step(s), "
+            f"{_format_duration_ms(latest.get('duration_ms', 0))})"
+        )
+    else:
+        print("Latest run: none")
+    return 0
+
+
+def cmd_doctor(args: argparse.Namespace) -> int:
+    try:
+        report = run_doctor(args.project, port=args.port, fix=args.fix)
+    except RetraceError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    if args.json:
+        print(json.dumps(report, ensure_ascii=False, indent=2))
+        return 0 if report["ok"] else 1
+    print(f"Retrace doctor {report['version']}")
+    print(f"Project: {report['project']}")
+    for fix in report.get("fixes", []):
+        print(f"[FIX] {fix}")
+    marks = {"ok": "OK", "warn": "WARN", "fail": "FAIL"}
+    for item in report["checks"]:
+        print(
+            f"[{marks.get(item['status'], 'INFO')}] {item['name']}: {item['message']}"
+        )
+        if item.get("hint"):
+            print(f"       hint: {item['hint']}")
+    print(f"Result: {report['fails']} failure(s), {report['warnings']} warning(s)")
+    return 0 if report["ok"] else 1
 
 
 def cmd_report(args: argparse.Namespace) -> int:
@@ -624,6 +744,11 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="REGEX",
         help="extra regex to redact from commands, manifests and logs (repeatable)",
     )
+    run_parser.add_argument(
+        "--no-logs",
+        action="store_true",
+        help="privacy mode: do not save stdout/stderr; exit codes, timing and hashes are kept",
+    )
     run_parser.set_defaults(func=cmd_run)
 
     list_parser = sub.add_parser("list", help="list recorded runs")
@@ -669,6 +794,28 @@ def build_parser() -> argparse.ArgumentParser:
     search_parser.add_argument("--json", action="store_true", help="print JSON")
     search_parser.set_defaults(func=cmd_search)
 
+    stats_parser = sub.add_parser(
+        "stats", help="show aggregate run statistics for a project"
+    )
+    stats_parser.add_argument("--project", default=".", help="project directory")
+    stats_parser.add_argument("--json", action="store_true", help="print JSON")
+    stats_parser.set_defaults(func=cmd_stats)
+
+    doctor_parser = sub.add_parser(
+        "doctor", help="check project, manifest, state and local viewer port"
+    )
+    doctor_parser.add_argument("--project", default=".", help="project directory")
+    doctor_parser.add_argument(
+        "--port", type=int, default=8765, help="viewer port to check (default 8765)"
+    )
+    doctor_parser.add_argument("--json", action="store_true", help="print JSON")
+    doctor_parser.add_argument(
+        "--fix",
+        action="store_true",
+        help="create only the safe .retrace/.gitignore state file when missing",
+    )
+    doctor_parser.set_defaults(func=cmd_doctor)
+
     prune_parser = sub.add_parser("prune", help="remove old recorded runs")
     prune_parser.add_argument("--project", default=".", help="project directory")
     prune_parser.add_argument(
@@ -678,6 +825,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--dry-run", action="store_true", help="show what would be removed"
     )
     prune_parser.add_argument("--json", action="store_true", help="print JSON")
+    prune_parser.add_argument(
+        "--yes",
+        action="store_true",
+        help="confirm removal without an interactive prompt",
+    )
     prune_parser.set_defaults(func=cmd_prune)
 
     mcp_parser = sub.add_parser(
@@ -766,6 +918,11 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="REGEX",
         help="extra regex to redact from saved data",
     )
+    rerun_parser.add_argument(
+        "--no-logs",
+        action="store_true",
+        help="privacy mode: do not save stdout/stderr for this attempt",
+    )
     rerun_parser.set_defaults(func=cmd_rerun)
 
     branch_parser = sub.add_parser(
@@ -789,6 +946,11 @@ def build_parser() -> argparse.ArgumentParser:
         default=[],
         metavar="REGEX",
         help="extra regex to redact from saved data",
+    )
+    branch_parser.add_argument(
+        "--no-logs",
+        action="store_true",
+        help="privacy mode: do not save stdout/stderr for this attempt",
     )
     branch_parser.set_defaults(func=cmd_branch)
 

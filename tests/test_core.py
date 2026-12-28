@@ -69,6 +69,46 @@ class RetraceCoreTests(unittest.TestCase):
         self.assertTrue((run_dir / step["stdout_path"]).is_file())
         self.assertTrue((run_dir / step["stderr_path"]).is_file())
 
+    def test_record_logs_false_keeps_hashes_but_omits_logs(self) -> None:
+        manifest = self.write_manifest(
+            [
+                {
+                    "id": "secret",
+                    "run": py_command(
+                        "from pathlib import Path; "
+                        "Path('out.txt').write_text('kept', encoding='utf-8'); "
+                        "print('TOP SECRET'); "
+                        "import sys; print('ERR SECRET', file=sys.stderr)"
+                    ),
+                    "outputs": ["out.txt"],
+                }
+            ],
+            record_logs=False,
+        )
+        run = run_manifest(manifest)
+        self.assertEqual(run["status"], "passed")
+        self.assertIs(run["logs_recorded"], False)
+        step = run["steps"][0]
+        self.assertIs(step["logs_recorded"], False)
+        self.assertEqual(
+            step["outputs"][0]["sha256"],
+            hashlib.sha256(b"kept").hexdigest(),
+        )
+        run_dir = self.root / ".retrace" / "runs" / run["run_id"]
+        self.assertEqual((run_dir / step["stdout_path"]).read_bytes(), b"")
+        self.assertEqual((run_dir / step["stderr_path"]).read_bytes(), b"")
+
+    def test_record_logs_must_be_boolean(self) -> None:
+        manifest = self.write_manifest(
+            [{"id": "say", "run": py_command("print('x')")}],
+            record_logs="no",
+        )
+        with self.assertRaises(RetraceError):
+            run_manifest(manifest)
+        manifest = self.write_manifest([{"id": "say", "run": py_command("print('x')")}])
+        with self.assertRaises(RetraceError):
+            run_manifest(manifest, record_logs="yes")
+
     def test_failed_step_stops_later_steps(self) -> None:
         fail = py_command("import sys; sys.exit(3)")
         later = py_command(

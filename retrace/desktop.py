@@ -25,9 +25,10 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
-from .core import RETRACE_VERSION, RetraceError, list_runs, run_manifest
+from .core import RETRACE_VERSION, RetraceError, list_runs, run_manifest, run_summary
 from .resources import resource_dir
-from .ui_server import create_ui_server
+from .stats import compute_stats
+from .ui_server import create_ui_server, host_header_allowed
 
 WEB_DIR = resource_dir() / "web"
 DESKTOP_HTML = WEB_DIR / "desktop.html"
@@ -111,6 +112,7 @@ class DesktopApp:
         self.workspace.mkdir(parents=True, exist_ok=True)
         self.demo_project = self.workspace / "demo"
         self._ensure_demo()
+        self._onboarding_dismissed = self._load_onboarding_state()
         self.current_project = self.demo_project
         self.token = secrets.token_urlsafe(24)
         self.shutdown_event = threading.Event()
@@ -130,6 +132,30 @@ class DesktopApp:
         self._lan: Any = None
         self._lan_thread: threading.Thread | None = None
         self._lan_port: int | None = None
+
+    def _onboarding_file(self) -> Path:
+        return self.workspace / ".desktop-state.json"
+
+    def _load_onboarding_state(self) -> bool:
+        try:
+            data = json.loads(self._onboarding_file().read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+            return False
+        return bool(isinstance(data, dict) and data.get("onboarding_dismissed"))
+
+    def dismiss_onboarding(self) -> None:
+        with self._lock:
+            self._onboarding_dismissed = True
+            target = self._onboarding_file()
+            temp = target.with_suffix(".json.tmp")
+            try:
+                temp.write_text(
+                    json.dumps({"onboarding_dismissed": True}) + "\n",
+                    encoding="utf-8",
+                )
+                os.replace(temp, target)
+            except OSError as exc:
+                raise RetraceError(f"无法保存新手引导状态：{exc}") from exc
 
     # -- demo / project lifecycle -----------------------------------------
     def _ensure_demo(self) -> None:
@@ -214,8 +240,10 @@ class DesktopApp:
         with self._lock:
             try:
                 runs = list_runs(self.current_project)
+                stats = compute_stats(self.current_project)
             except RetraceError:
                 runs = []
+                stats = None
             return {
                 "version": RETRACE_VERSION,
                 "is_windows": os.name == "nt",
@@ -223,13 +251,20 @@ class DesktopApp:
                 "project": str(self.current_project),
                 "project_name": self.current_project.name,
                 "run_count": len(runs),
+                "stats": stats,
                 "viewer_url": self.viewer_url,
                 "lan_enabled": self.lan_enabled,
                 "lan_url": self._lan_url(),
                 "sample_steps": self._sample_commands(),
+                "recent_runs": [run_summary(run) for run in runs[:6]],
+                "show_onboarding": not self._onboarding_dismissed,
             }
 
-    def run_task(self, name: Any, commands: Any) -> dict[str, Any]:
+    def run_task(
+        self, name: Any, commands: Any, record_logs: Any = True
+    ) -> dict[str, Any]:
+        if not isinstance(record_logs, bool):
+            raise RetraceError("日志选项格式不正确")
         if not isinstance(name, str) or not name.strip():
             raise RetraceError("请填写任务名称")
         if len(name.strip()) > 60:
@@ -260,6 +295,8 @@ class DesktopApp:
                 for index, command in enumerate(cleaned, start=1)
             ],
         }
+        if not record_logs:
+            manifest["record_logs"] = False
         manifest_path = project_dir / "retrace.json"
         temp_path = project_dir / ".retrace-manifest.tmp"
         temp_path.write_text(
@@ -271,12 +308,23 @@ class DesktopApp:
         except RetraceError as exc:
             raise RetraceError(f"运行失败：{exc}") from exc
         self.set_project(project_dir)
+        steps = run.get("steps") or []
+        failed_index = next(
+            (
+                index
+                for index, step in enumerate(steps)
+                if isinstance(step, dict) and step.get("status") == "failed"
+            ),
+            None,
+        )
         return {
             "state": self.state(),
             "run": {
                 "run_id": run.get("run_id"),
                 "status": run.get("status"),
+                "logs_recorded": run.get("logs_recorded", True),
                 "failed_step": run.get("failed_step"),
+                "failed_step_index": failed_index,
             },
         }
 
@@ -328,7 +376,18 @@ class DesktopHandler(BaseHTTPRequestHandler):
         else:
             self._send_text("未授权访问", status=403)
 
+    def _reject_host(self) -> bool:
+        if host_header_allowed(self.headers.get("Host")):
+            return False
+        if self.path.startswith("/api/"):
+            self._send_json({"error": "forbidden host"}, status=403)
+        else:
+            self._send_text("Forbidden host", status=403)
+        return True
+
     def do_GET(self) -> None:
+        if self._reject_host():
+            return
         path = urllib.parse.urlsplit(self.path).path
         try:
             if path in ("/", "/index.html"):
@@ -352,6 +411,8 @@ class DesktopHandler(BaseHTTPRequestHandler):
             return self._send_json({"error": "本地控制台内部错误"}, status=500)
 
     def do_POST(self) -> None:
+        if self._reject_host():
+            return
         path = urllib.parse.urlsplit(self.path).path
         try:
             if not path.startswith("/api/"):
@@ -364,6 +425,9 @@ class DesktopHandler(BaseHTTPRequestHandler):
                 threading.Thread(target=self.server.shutdown, daemon=True).start()
                 return
             payload = self._read_json()
+            if path == "/api/dismiss-onboarding":
+                self.app.dismiss_onboarding()
+                return self._send_json({"ok": True, "state": self.app.state()})
             if path == "/api/open-demo":
                 self.app.set_project(self.app.demo_project)
                 return self._send_json({"state": self.app.state()})
@@ -371,11 +435,24 @@ class DesktopHandler(BaseHTTPRequestHandler):
                 raw = payload.get("path")
                 if not isinstance(raw, str) or not raw.strip():
                     raise RetraceError("请填写项目文件夹路径")
-                self.app.set_project(raw.strip())
+                cleaned = raw.strip()
+                if (
+                    len(cleaned) >= 2
+                    and cleaned[0] == cleaned[-1]
+                    and cleaned[0] in ('"', "'")
+                ):
+                    cleaned = cleaned[1:-1].strip()
+                if not cleaned:
+                    raise RetraceError("请填写项目文件夹路径")
+                self.app.set_project(cleaned)
                 return self._send_json({"state": self.app.state()})
             if path == "/api/run-task":
                 return self._send_json(
-                    self.app.run_task(payload.get("name"), payload.get("commands"))
+                    self.app.run_task(
+                        payload.get("name"),
+                        payload.get("commands"),
+                        payload.get("record_logs", True),
+                    )
                 )
             if path == "/api/lan":
                 self.app.set_lan(bool(payload.get("enabled")))

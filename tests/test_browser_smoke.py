@@ -1,0 +1,381 @@
+"""Optional headless-browser smoke checks for desktop hub, viewer, and report.
+
+Runs when Playwright and a Chromium binary are available; skipped otherwise.
+Set RETRACE_CHROMIUM to point at a specific Chromium/Chrome executable.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
+
+from retrace.core import load_run, run_manifest
+from retrace.desktop import create_desktop_app
+from retrace.report import render_report
+
+try:
+    from playwright.sync_api import sync_playwright
+except Exception:  # noqa: BLE001 - optional dependency
+    sync_playwright = None
+
+
+def _chromium_path() -> str | None:
+    candidates = [os.environ.get("RETRACE_CHROMIUM")]
+    candidates += [
+        "/usr/local/bin/chromium",
+        shutil.which("chromium"),
+        shutil.which("chromium-browser"),
+        shutil.which("google-chrome"),
+        shutil.which("msedge"),
+    ]
+    for candidate in candidates:
+        if candidate and Path(candidate).is_file():
+            return candidate
+    return None
+
+
+CHROMIUM = _chromium_path()
+
+
+def _wait_text(page, needle: str, timeout: float = 6.0) -> str:
+    deadline = time.time() + timeout
+    text = ""
+    while time.time() < deadline:
+        if page.locator("#logPre").count():
+            text = page.locator("#logPre").inner_text()
+            if needle in text:
+                return text
+        page.wait_for_timeout(80)
+    raise AssertionError(f"timed out waiting for {needle!r}; got {text[:120]!r}")
+
+
+@unittest.skipUnless(
+    sync_playwright is not None and CHROMIUM,
+    "Playwright + Chromium are not installed; set RETRACE_CHROMIUM to enable",
+)
+class BrowserSmokeTests(unittest.TestCase):
+    def test_desktop_viewer_and_report_in_desktop_and_mobile_widths(self) -> None:
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        root = Path(temp.name)
+        app = None
+        server = None
+        try:
+            with (
+                patch("retrace.ui_server.MAX_LOG_BYTES", 400),
+                patch("retrace.report.MAX_LOG_BYTES", 400),
+            ):
+                app, server = create_desktop_app(root / "ws", port=0)
+                threading.Thread(
+                    target=server.serve_forever,
+                    kwargs={"poll_interval": 0.05},
+                    daemon=True,
+                ).start()
+                workspace = root / "ws" / "demo"
+                manifest = workspace / "big.json"
+                command = subprocess.list2cmdline(
+                    [
+                        sys.executable,
+                        "-c",
+                        "print('HEADSTART ' + 'x'*500 + ' ' + 'Needle '*10 + 'TAILEND')",
+                    ]
+                )
+                manifest.write_text(
+                    json.dumps(
+                        {
+                            "name": "big-log-task",
+                            "steps": [{"id": "loud", "run": command}],
+                        }
+                    ),
+                    encoding="utf-8",
+                )
+                run_id = run_manifest(
+                    manifest, labels={"env": "测试环境", "team": "alpha"}
+                )["run_id"]
+                fail_manifest = workspace / "failing.json"
+                fail_command = subprocess.list2cmdline(
+                    [sys.executable, "-c", "import sys; sys.exit(3)"]
+                )
+                fail_manifest.write_text(
+                    json.dumps(
+                        {
+                            "name": "failing-task",
+                            "steps": [
+                                {"id": "step-1", "run": "echo ok"},
+                                {"id": "step-2", "run": fail_command},
+                            ],
+                        }
+                    ),
+                    encoding="utf-8",
+                )
+                failed_id = run_manifest(fail_manifest)["run_id"]
+                report_path = root / "report.html"
+                render_report(workspace, run_id, report_path)
+                hub = f"http://127.0.0.1:{server.server_address[1]}/"
+                errors: list[str] = []
+
+                with sync_playwright() as playwright:
+                    browser = playwright.chromium.launch(
+                        executable_path=CHROMIUM, args=["--no-sandbox"]
+                    )
+                    try:
+                        hub_page = browser.new_page(
+                            viewport={"width": 1280, "height": 900}
+                        )
+                        hub_page.on(
+                            "pageerror",
+                            lambda err: errors.append(f"hub: {err}"),
+                        )
+                        hub_page.goto(hub, wait_until="networkidle")
+                        hub_page.wait_for_selector("#recentRuns .recent-item")
+                        self.assertTrue(hub_page.locator("#onboard").is_visible())
+                        hub_page.click("#dismissOnboard")
+                        self.assertFalse(hub_page.locator("#onboard").is_visible())
+                        self.assertEqual(
+                            hub_page.locator(".card .num").all_inner_texts(),
+                            ["01", "02", "03", "04", "05"],
+                        )
+                        self.assertIn(
+                            "共 5 次运行",
+                            hub_page.locator("#recentSummary").inner_text(),
+                        )
+                        href = (
+                            hub_page.locator("#recentRuns .recent-item")
+                            .filter(has_text="big-log-task")
+                            .first.get_attribute("href")
+                        )
+                        self.assertIn(f"#run={run_id}", href or "")
+
+                        for width in (768, 390):
+                            mobile_hub = browser.new_page(
+                                viewport={"width": width, "height": 900}
+                            )
+                            mobile_hub.goto(hub, wait_until="networkidle")
+                            mobile_hub.wait_for_selector("#recentRuns .recent-item")
+                            scroll_w, inner_w = mobile_hub.evaluate(
+                                "[document.documentElement.scrollWidth, window.innerWidth]"
+                            )
+                            self.assertLessEqual(scroll_w, inner_w + 1)
+                            mobile_hub.close()
+
+                        viewer = browser.new_page(
+                            viewport={"width": 1280, "height": 900}
+                        )
+                        viewer.on(
+                            "pageerror",
+                            lambda err: errors.append(f"viewer: {err}"),
+                        )
+                        viewer.goto(href, wait_until="networkidle")
+                        viewer.wait_for_selector("#logPre")
+                        _wait_text(viewer, "HEADSTART")
+
+                        label_chip = viewer.locator(
+                            "#labelFilters .chip", has_text="team:alpha"
+                        )
+                        self.assertEqual(label_chip.count(), 1)
+                        label_chip.click()
+                        self.assertEqual(viewer.locator(".run-item").count(), 1)
+                        viewer.locator(
+                            "#labelFilters .chip", has_text="全部标签"
+                        ).click()
+
+                        viewer.fill("#logSearchInput", "HEADSTART")
+                        self.assertEqual(
+                            viewer.locator("#logHitCount").inner_text(), "1 处"
+                        )
+                        self.assertEqual(viewer.locator("mark.log-hit").count(), 1)
+
+                        viewer.click("[data-log-wrap]")
+                        self.assertIn(
+                            "nowrap", viewer.locator("#logView").get_attribute("class")
+                        )
+                        self.assertEqual(viewer.locator("mark.log-hit").count(), 1)
+                        viewer.click("[data-log-wrap]")
+                        self.assertNotIn(
+                            "nowrap", viewer.locator("#logView").get_attribute("class")
+                        )
+
+                        viewer.fill("#logSearchInput", "TAILEND")
+                        self.assertEqual(
+                            viewer.locator("#logHitCount").inner_text(), "无匹配"
+                        )
+                        viewer.click('[data-log-edge="tail"]')
+                        _wait_text(viewer, "TAILEND")
+                        self.assertEqual(
+                            viewer.locator("#logHitCount").inner_text(), "1 处"
+                        )
+                        self.assertEqual(viewer.locator("mark.log-hit").count(), 1)
+
+                        # Switching runs resets per-run log search state.
+                        viewer.locator(".run-item:not(.active)").first.click()
+                        viewer.wait_for_timeout(250)
+                        self.assertEqual(
+                            viewer.locator("#logSearchInput").input_value(), ""
+                        )
+
+                        # A deep link with run + step opens the failed step itself.
+                        fail_page = browser.new_page(
+                            viewport={"width": 1280, "height": 900}
+                        )
+                        fail_page.on(
+                            "pageerror",
+                            lambda err: errors.append(f"failed-viewer: {err}"),
+                        )
+                        fail_page.goto(
+                            f"{app.state()['viewer_url']}#run={failed_id}&step=1",
+                            wait_until="networkidle",
+                        )
+                        fail_page.wait_for_selector(".step-item.active")
+                        self.assertIn(
+                            "step-2",
+                            fail_page.locator(
+                                ".step-item.active .step-name"
+                            ).inner_text(),
+                        )
+                        self.assertIn(
+                            "退出码 3",
+                            fail_page.locator(".detail-sub").inner_text(),
+                        )
+                        self.assertIn(
+                            "失败", fail_page.locator(".summary-grid").inner_text()
+                        )
+                        fail_page.close()
+
+                        for width in (768, 390):
+                            viewer.set_viewport_size({"width": width, "height": 900})
+                            viewer.wait_for_timeout(250)
+                            scroll_w, inner_w = viewer.evaluate(
+                                "[document.documentElement.scrollWidth, window.innerWidth]"
+                            )
+                            self.assertLessEqual(scroll_w, inner_w + 1)
+
+                        report = browser.new_page(
+                            viewport={"width": 1280, "height": 900}
+                        )
+                        report.on(
+                            "pageerror",
+                            lambda err: errors.append(f"report: {err}"),
+                        )
+                        report.goto(report_path.as_uri(), wait_until="networkidle")
+                        report.wait_for_selector("#logPre")
+                        _wait_text(report, "HEADSTART")
+                        self.assertEqual(
+                            report.locator('[data-action="open-diff"]').count(), 0
+                        )
+                        report.fill("#logSearchInput", "HEADSTART")
+                        self.assertEqual(report.locator("mark.log-hit").count(), 1)
+                        report.click('[data-log-edge="tail"]')
+                        _wait_text(report, "TAILEND")
+                        report.fill("#logSearchInput", "TAILEND")
+                        self.assertEqual(report.locator("mark.log-hit").count(), 1)
+                        for width in (768, 390):
+                            report.set_viewport_size({"width": width, "height": 900})
+                            report.wait_for_timeout(250)
+                            scroll_w, inner_w = report.evaluate(
+                                "[document.documentElement.scrollWidth, window.innerWidth]"
+                            )
+                            self.assertLessEqual(scroll_w, inner_w + 1)
+                    finally:
+                        browser.close()
+                self.assertEqual(errors, [])
+        finally:
+            if server is not None:
+                server.shutdown()
+                server.server_close()
+            if app is not None:
+                app.close()
+
+    def test_privacy_mode_notice_in_viewer_and_report(self) -> None:
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        root = Path(temp.name)
+        app = None
+        server = None
+        try:
+            app, server = create_desktop_app(root / "ws", port=0)
+            threading.Thread(
+                target=server.serve_forever,
+                kwargs={"poll_interval": 0.05},
+                daemon=True,
+            ).start()
+            hub = f"http://127.0.0.1:{server.server_address[1]}/"
+            errors: list[str] = []
+            with sync_playwright() as playwright:
+                browser = playwright.chromium.launch(
+                    executable_path=CHROMIUM, args=["--no-sandbox"]
+                )
+                try:
+                    hub_page = browser.new_page(viewport={"width": 1280, "height": 900})
+                    hub_page.on("pageerror", lambda err: errors.append(f"hub: {err}"))
+                    hub_page.goto(hub, wait_until="networkidle")
+                    hub_page.fill("#taskName", "private-task")
+                    hub_page.fill("#taskCommands", "echo PRIVATE-BODY")
+                    hub_page.check("#taskNoLogs")
+                    hub_page.click("#runTask")
+                    deadline = time.time() + 8.0
+                    message = ""
+                    while time.time() < deadline:
+                        message = hub_page.locator("#taskMsg").inner_text()
+                        if "运行完成" in message or "失败" in message:
+                            break
+                        hub_page.wait_for_timeout(100)
+                    self.assertIn("隐私模式", message)
+                    self.assertIn("运行完成", message)
+                    self.assertIn(
+                        "共 1 次运行",
+                        hub_page.locator("#recentSummary").inner_text(),
+                    )
+
+                    project_dir = Path(app.state()["project"])
+                    run_id = app.state()["recent_runs"][0]["run_id"]
+                    stored = load_run(project_dir, run_id)
+                    self.assertIs(stored["logs_recorded"], False)
+                    report_path = root / "private-report.html"
+                    render_report(project_dir, run_id, report_path)
+
+                    viewer = browser.new_page(viewport={"width": 390, "height": 900})
+                    viewer.on("pageerror", lambda err: errors.append(f"viewer: {err}"))
+                    viewer.goto(
+                        app.state()["viewer_url"] + f"#run={run_id}",
+                        wait_until="networkidle",
+                    )
+                    viewer.wait_for_selector(".log-empty")
+                    notice = viewer.locator(".log-empty").inner_text()
+                    self.assertIn("隐私模式", notice)
+                    self.assertIn("未保存", notice)
+                    self.assertEqual(viewer.locator("#logPre").count(), 0)
+                    viewer.close()
+
+                    report = browser.new_page(viewport={"width": 390, "height": 900})
+                    report.on("pageerror", lambda err: errors.append(f"report: {err}"))
+                    report.goto(report_path.as_uri(), wait_until="networkidle")
+                    report.wait_for_selector(".log-empty")
+                    self.assertIn("隐私模式", report.locator(".log-empty").inner_text())
+                    report.close()
+                    hub_page.close()
+                finally:
+                    browser.close()
+            self.assertEqual(errors, [])
+        finally:
+            if server is not None:
+                server.shutdown()
+                server.server_close()
+            if app is not None:
+                app.close()
+
+
+if __name__ == "__main__":
+    unittest.main()
