@@ -1049,6 +1049,7 @@
       font-size: 10.5px;
     }
     .diff-select option { background: #111827; color: #e5edf8; }
+    .diff-static-label { font-family: var(--mono); font-size: 11px; color: var(--muted); word-break: break-all; }
     .diff-body { padding: 16px 18px 20px; overflow: auto; }
     .diff-summary {
       display: flex;
@@ -1240,11 +1241,13 @@
 
   <script>
     const STATIC_DATA = window.__RETRACE_STATIC__ || null;
+    const STATIC_DIFF = STATIC_DATA && STATIC_DATA.diff ? STATIC_DATA.diff : null;
+    const STATIC_DIFF_PAIR = STATIC_DATA && Array.isArray(STATIC_DATA.diffPair) ? STATIC_DATA.diffPair : null;
     const state = {
       runs: [],
       health: null,
       projectName: '当前项目',
-      retraceVersion: '0.8.0',
+      retraceVersion: '0.9.1',
       selectedRunId: null,
       run: null,
       selectedStep: 0,
@@ -1348,6 +1351,13 @@
       if (STATIC_DATA) {
         if (url === '/api/health') return STATIC_DATA.health;
         if (url === '/api/runs') return STATIC_DATA.runsPayload;
+        const diffMatch = url.match(/^\/api\/runs\/([^/]+)\/diff\/([^/]+)$/);
+        if (diffMatch) {
+          const left = decodeURIComponent(diffMatch[1]);
+          const right = decodeURIComponent(diffMatch[2]);
+          if (STATIC_DIFF && STATIC_DIFF_PAIR && STATIC_DIFF_PAIR[0] === left && STATIC_DIFF_PAIR[1] === right) return STATIC_DIFF;
+          throw new Error('离线报告不包含这组对比');
+        }
         if (url.startsWith('/api/runs/')) {
           const runId = decodeURIComponent(url.slice('/api/runs/'.length));
           const run = STATIC_DATA.runs && STATIC_DATA.runs[runId];
@@ -1577,7 +1587,9 @@
           <div class="run-actions">
             ${statusBadge(run.status)}
             ${STATIC_DATA
-              ? `<span class="btn btn-ghost" title="离线报告不可导出 ZIP">${icon('download')} 离线报告</span>`
+              ? (STATIC_DIFF
+                ? `<button class="btn btn-ghost" data-action="open-diff" type="button">${icon('layers')} 查看对比</button><span class="btn btn-ghost" title="离线对比报告">${icon('download')} 离线对比</span>`
+                : `<span class="btn btn-ghost" title="离线报告不可导出 ZIP">${icon('download')} 离线报告</span>`)
               : `<button class="btn btn-ghost" data-action="open-diff" type="button" ${state.runs.length < 2 ? 'disabled title="至少需要两次运行"' : ''}>${icon('layers')} 对比</button>
                  <a class="btn btn-ghost" href="/api/runs/${encodeURIComponent(run.run_id)}/export" download>${icon('download')} 导出 ZIP</a>`}
           </div>
@@ -2120,13 +2132,26 @@
       const dialog = $('#diffDialog');
       if (!dialog) return;
       const d = state.diff;
-      const leftOptions = state.runs.map((run) => diffOptionHTML(run, d.left)).join('');
-      const rightOptions = state.runs.map((run) => diffOptionHTML(run, d.right)).join('');
       let body = '';
       if (d.loading) body = '<div class="diff-empty">正在对比两次运行…</div>';
       else if (d.error) body = `<div class="alert error">${icon('alert')}<span>${esc(d.error)}</span></div>`;
       else if (!d.data) body = '<div class="diff-empty">选择“基准运行”和“对比运行”后点击开始对比</div>';
       else body = diffResultHTML(d.data);
+      if (STATIC_DATA) {
+        dialog.innerHTML = `<div class="diff-shell">
+          <div class="diff-head">
+            <h2>离线运行对比</h2>
+            <div class="diff-controls">
+              <span class="diff-static-label">${esc(d.left)} → ${esc(d.right)}</span>
+              <button class="diff-close" data-action="close-diff" type="button">关闭</button>
+            </div>
+          </div>
+          <div class="diff-body">${body}</div>
+        </div>`;
+        return;
+      }
+      const leftOptions = state.runs.map((run) => diffOptionHTML(run, d.left)).join('');
+      const rightOptions = state.runs.map((run) => diffOptionHTML(run, d.right)).join('');
       dialog.innerHTML = `<div class="diff-shell">
         <div class="diff-head">
           <h2>运行对比</h2>
@@ -2135,6 +2160,7 @@
             <span class="dot-sep">→</span>
             <select class="diff-select" data-diff-side="right" aria-label="对比运行">${rightOptions}</select>
             <button class="btn btn-primary btn-sm" data-action="run-diff" type="button">开始对比</button>
+            <a class="btn btn-ghost btn-sm" href="/api/runs/${encodeURIComponent(d.left)}/diff/${encodeURIComponent(d.right)}/report" download>${icon('download')} 导出对比报告</a>
             <button class="diff-close" data-action="close-diff" type="button">关闭</button>
           </div>
         </div>
@@ -2143,6 +2169,24 @@
     }
 
     function openDiffDialog() {
+      if (STATIC_DATA) {
+        if (!STATIC_DIFF || !STATIC_DIFF_PAIR) {
+          toast('这份离线报告不含对比数据');
+          return;
+        }
+        state.diff = {
+          left: STATIC_DIFF_PAIR[0],
+          right: STATIC_DIFF_PAIR[1],
+          data: STATIC_DIFF,
+          loading: false,
+          error: null,
+          requestId: state.diff.requestId + 1,
+        };
+        const dialog = $('#diffDialog');
+        if (dialog && !dialog.open) dialog.showModal();
+        renderDiffDialog();
+        return;
+      }
       const current = state.run;
       if (!current || state.runs.length < 2) {
         toast('至少需要两次运行才能对比');
@@ -2329,7 +2373,19 @@
     }
 
     function init() {
-      if (STATIC_DATA) document.title = 'Retrace · 离线报告';
+      if (STATIC_DATA) {
+        document.title = STATIC_DIFF ? 'Retrace · 离线对比报告' : 'Retrace · 离线报告';
+        if (STATIC_DIFF && STATIC_DIFF_PAIR) {
+          state.diff = {
+            left: STATIC_DIFF_PAIR[0],
+            right: STATIC_DIFF_PAIR[1],
+            data: STATIC_DIFF,
+            loading: false,
+            error: null,
+            requestId: 1,
+          };
+        }
+      }
       $('#searchInput').addEventListener('input', (event) => {
         state.search = event.target.value;
         renderSidebar();
@@ -2357,6 +2413,13 @@
 
       render();
       refreshAll();
+      if (STATIC_DIFF && STATIC_DIFF_PAIR) {
+        const dialog = $('#diffDialog');
+        if (dialog) {
+          dialog.showModal();
+          renderDiffDialog();
+        }
+      }
       if (!STATIC_DATA) {
         setInterval(() => {
           if (state.autoRefresh && !document.hidden && !state.loadingRuns) refreshAll({ silent: true });

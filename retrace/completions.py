@@ -45,7 +45,7 @@ COMMAND_OPTIONS: dict[str, tuple[str, ...]] = {
     ),
     "branch": ("--project", "--reason", "--label", "--tag", "--redact", "--no-logs"),
     "watch": ("--path", "--interval", "--run-immediately", "--max-runs"),
-    "report": ("--project", "-o", "--output"),
+    "report": ("--project", "-o", "--output", "--compare"),
     "completion": (),
 }
 
@@ -102,6 +102,7 @@ ZSH_OPTION_SPECS = {
     "--run-immediately": "--run-immediately[run once at start]",
     "--max-runs": "--max-runs[exit after N runs]:number:",
     "--replace": "--replace[overwrite an existing run with the same id]",
+    "--compare": "--compare[second run id for offline comparison]:run id:",
 }
 
 FISH_OPTION_SPECS = {
@@ -134,6 +135,7 @@ FISH_OPTION_SPECS = {
     "--run-immediately": "-d 'Run once at start'",
     "--max-runs": "-d 'Exit after N runs' -r",
     "--replace": "-d 'Overwrite an existing run with the same id'",
+    "--compare": "-d 'Second run id for offline comparison' -r",
 }
 
 

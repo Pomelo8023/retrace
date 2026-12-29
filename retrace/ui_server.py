@@ -39,6 +39,7 @@ _RUN_ROUTE = re.compile(r"^/api/runs/([^/]+)$")
 _LOG_ROUTE = re.compile(r"^/api/runs/([^/]+)/steps/(\d+)/(stdout|stderr)$")
 _EXPORT_ROUTE = re.compile(r"^/api/runs/([^/]+)/export$")
 _DIFF_ROUTE = re.compile(r"^/api/runs/([^/]+)/diff/([^/]+)$")
+_DIFF_REPORT_ROUTE = re.compile(r"^/api/runs/([^/]+)/diff/([^/]+)/report$")
 
 
 def host_header_allowed(value: str | None) -> bool:
@@ -131,6 +132,12 @@ class RetraceUIHandler(BaseHTTPRequestHandler):
                     "runs": [run_summary(run) for run in runs],
                 }
             )
+
+        match = _DIFF_REPORT_ROUTE.match(path)
+        if match:
+            left = urllib.parse.unquote(match.group(1))
+            right = urllib.parse.unquote(match.group(2))
+            return self._serve_diff_report(left, right)
 
         match = _DIFF_ROUTE.match(path)
         if match:
@@ -248,6 +255,32 @@ class RetraceUIHandler(BaseHTTPRequestHandler):
         self._send_bytes(
             data,
             "application/zip",
+            extra_headers={
+                "Content-Disposition": f'attachment; filename="{filename}"',
+            },
+        )
+
+    def _serve_diff_report(self, left: str, right: str) -> None:
+        # Lazy import: report imports this module's template constants.
+        from .report import render_report
+
+        try:
+            with tempfile.TemporaryDirectory(prefix="retrace-ui-compare-") as temp_dir:
+                report_path = render_report(
+                    self.server.project_root,
+                    left,
+                    Path(temp_dir) / "compare.html",
+                    compare_id=right,
+                )
+                data = report_path.read_bytes()
+        except RetraceError:
+            raise
+        except OSError as exc:
+            raise RetraceError(f"cannot build compare report: {exc}") from exc
+        filename = f"retrace-compare-{left}-{right}.html"
+        self._send_bytes(
+            data,
+            "text/html; charset=utf-8",
             extra_headers={
                 "Content-Disposition": f'attachment; filename="{filename}"',
             },

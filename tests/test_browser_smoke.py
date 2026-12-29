@@ -298,6 +298,75 @@ class BrowserSmokeTests(unittest.TestCase):
             if app is not None:
                 app.close()
 
+    def test_offline_compare_report_opens_diff_and_works_on_mobile(self) -> None:
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        root = Path(temp.name)
+        manifests = []
+        for name, text in (("left-api", "LEFT-BEFORE"), ("right-api", "RIGHT-AFTER")):
+            manifest = root / f"{name}.json"
+            manifest.write_text(
+                json.dumps(
+                    {
+                        "name": name,
+                        "labels": {"stage": name},
+                        "steps": [
+                            {
+                                "id": "say",
+                                "run": subprocess.list2cmdline(
+                                    [sys.executable, "-c", f"print({text!r})"]
+                                ),
+                            }
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            manifests.append(run_manifest(manifest))
+        report_path = root / "compare.html"
+        render_report(
+            root,
+            manifests[0]["run_id"],
+            report_path,
+            compare_id=manifests[1]["run_id"],
+        )
+        errors: list[str] = []
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(
+                executable_path=CHROMIUM, args=["--no-sandbox"]
+            )
+            try:
+                page = browser.new_page(viewport={"width": 1280, "height": 900})
+                page.on("pageerror", lambda err: errors.append(f"compare: {err}"))
+                page.goto(report_path.as_uri(), wait_until="networkidle")
+                dialog = page.locator("#diffDialog")
+                dialog.wait_for(state="visible")
+                self.assertIn("离线运行对比", dialog.inner_text())
+                self.assertIn("两次运行存在差异", dialog.inner_text())
+                self.assertIn(manifests[0]["run_id"], dialog.inner_text())
+                self.assertIn(manifests[1]["run_id"], dialog.inner_text())
+                self.assertIn("标签变化", dialog.inner_text())
+                dialog.locator('[data-action="close-diff"]').click()
+                dialog.wait_for(state="hidden")
+                self.assertEqual(page.locator(".run-item").count(), 2)
+                page.click('[data-action="open-diff"]')
+                dialog.wait_for(state="visible")
+                self.assertIn("离线运行对比", dialog.inner_text())
+                for width in (768, 390):
+                    page.set_viewport_size({"width": width, "height": 900})
+                    page.wait_for_timeout(200)
+                    scroll_w, inner_w = page.evaluate(
+                        "[document.documentElement.scrollWidth, window.innerWidth]"
+                    )
+                    self.assertLessEqual(scroll_w, inner_w + 1)
+                    self.assertEqual(page.locator(".run-item").count(), 2)
+                page.locator('[data-action="close-diff"]').click()
+                dialog.wait_for(state="hidden")
+                page.close()
+            finally:
+                browser.close()
+        self.assertEqual(errors, [])
+
     def test_privacy_mode_notice_in_viewer_and_report(self) -> None:
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)

@@ -140,7 +140,7 @@
 | **搜索与整理** | `retrace search` 在运行 ID、命令、stdout、stderr 里全文搜索（可按状态 / 时间过滤、输出 JSON）；`retrace list --status/--limit/--json` 快速筛选；`retrace stats` 汇总成功率、失败步骤、耗时和磁盘占用（`--json` 供脚本读取）；`retrace prune --keep N` 清理旧运行（默认先确认，脚本可加 `--yes`，`--dry-run` 只预览）；`retrace run --dry-run` 只打印执行计划，不运行任何命令。 |
 | **AI Agent 只读接口** | `retrace mcp --project .` 通过标准输入输出提供 MCP 工具：列出运行、读取详情、读取步骤日志（分页 / 末尾模式）、对比两次运行、搜索日志；只读、不会执行命令，可直接配置到 Claude Code / Cursor / Codex 等支持 MCP 的客户端。 |
 | **本地中文查看器** | 深色玻璃拟态、中文界面：运行关键词搜索、状态与标签筛选、摘要卡、步骤时间线、日志/哈希/原始记录；日志支持搜索高亮、复制、自动换行切换，超过 2 MiB 时可在 **开头 / 末尾** 两个 2 MiB 窗口间切换；ZIP 导出、5 秒静默刷新与键盘快捷键。 |
-| **离线 HTML 报告** | `retrace report` 生成单文件中文 HTML，内嵌运行记录与 stdout/stderr 日志（超长日志同样内嵌开头/末尾窗口并支持切换）；无需服务端或网络，双击即可打开，适合贴 Issue 或发给同事。 |
+| **离线 HTML 报告与对比** | `retrace report <run-id>` 生成单文件中文 HTML，内嵌运行记录与 stdout/stderr 日志（超长日志同样内嵌开头/末尾窗口并支持切换）；`retrace report <run-a> --compare <run-b>` 生成离线双运行对比报告，打开即自动显示对比弹窗，也可关闭弹窗后在左侧切换查看两次运行的完整记录；在线查看器的对比弹窗新增「导出对比报告」按钮，一键下载同样格式的 HTML。无需服务端或网络，双击即可打开，适合贴 Issue 或发给同事。 |
 | **本地优先与零依赖** | 运行时只用 Python 标准库，不引入第三方依赖；数据只写入项目里的 `.retrace/`，不会上传到任何服务；`init` / `run` 会自动写入 `.retrace/.gitignore`，避免把可能含敏感日志的运行记录误提交进 Git。 |
 | **新手体检** | `retrace doctor` 只读检查 Python、项目目录是否可写、`retrace.json` 是否有效、`.retrace` 与 `.gitignore` 状态、以及本地查看器端口是否被占用；全部通过返回 0，有失败返回 1，支持 `--json`。加 `--fix` 时只自动创建安全的 `.retrace/.gitignore`，不会改 manifest 或端口。 |
 | **只读与最小暴露面** | 运行记录查看器只有 `GET` 接口，默认监听 `127.0.0.1`；桌面控制 API 只监听本机并用随机令牌校验；日志路径限制在运行目录内，单次上限 2 MiB，并带 CSP、`nosniff`、`X-Frame-Options: DENY` 等安全头；查看器与桌面控制台只接受 `localhost` 或 IP 字面量 Host，拒绝陌生域名以防 DNS rebinding。 |
@@ -190,6 +190,7 @@ python3 -m retrace diff "$RUN_B" "$RUN_A" --project examples/hello || true
 python3 -m retrace rerun "$RUN_A" --from summarize --project examples/hello --reason "只重跑汇总"
 python3 -m retrace branch "$RUN_A" --project examples/hello --reason "尝试新的汇总逻辑" --label stage=experiment
 python3 -m retrace report "$RUN_A" --project examples/hello -o retrace-report.html
+python3 -m retrace report "$RUN_A" --compare "$RUN_B" --project examples/hello -o retrace-compare.html
 python3 -m retrace export "$RUN_A" --project examples/hello -o run.zip
 mkdir -p /tmp/hello-imported && python3 -m retrace import run.zip --project /tmp/hello-imported
 python3 -m retrace scan --project examples/hello
@@ -208,7 +209,7 @@ retrace branch <run-id> --reason "调整参数后再试" --label stage=second
 retrace list --label stage=second
 retrace search "error" --label env=dev
 
-# 查看器内点“对比”（离线报告不提供在线对比），或命令行语义对比
+# 查看器内点“对比”（弹窗可一键导出离线对比报告），或命令行语义对比
 retrace diff <left-run-id> <right-run-id>
 ```
 

@@ -656,13 +656,27 @@ def cmd_doctor(args: argparse.Namespace) -> int:
 
 
 def cmd_report(args: argparse.Namespace) -> int:
+    if args.compare and not args.run_id:
+        print(
+            "error: --compare requires a base run id: retrace report RUN_A --compare RUN_B",
+            file=sys.stderr,
+        )
+        return 2
+    if not args.run_id:
+        print("error: report requires a run id", file=sys.stderr)
+        return 2
     try:
         project_root = _project_dir(args.project)
-        path = render_report(project_root, args.run_id, args.output)
+        path = render_report(
+            project_root, args.run_id, args.output, compare_id=args.compare
+        )
     except RetraceError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
-    print(f"Report {args.run_id} -> {path}")
+    if args.compare:
+        print(f"Compare report {args.run_id} vs {args.compare} -> {path}")
+    else:
+        print(f"Report {args.run_id} -> {path}")
     return 0
 
 
@@ -1087,7 +1101,12 @@ def build_parser() -> argparse.ArgumentParser:
     report_parser = sub.add_parser(
         "report", help="write a single-file offline HTML report"
     )
-    report_parser.add_argument("run_id")
+    report_parser.add_argument("run_id", nargs="?")
+    report_parser.add_argument(
+        "--compare",
+        metavar="RUN_ID",
+        help="include a two-run comparison with this second run id",
+    )
     report_parser.add_argument("-o", "--output", help="output .html path or directory")
     report_parser.add_argument("--project", default=".", help="project directory")
     report_parser.set_defaults(func=cmd_report)

@@ -1,7 +1,8 @@
-"""Self-contained HTML report for a single Retrace run.
+"""Self-contained HTML report for one Retrace run, or a run comparison.
 
-The report embeds the same read-only viewer UI plus the run document and its
-stdout/stderr logs, so it can be opened from disk without a server.
+The report embeds the same read-only viewer UI plus the run document(s), diff
+(optional) and stdout/stderr logs, so it can be opened from disk without a
+server.
 """
 
 from __future__ import annotations
@@ -13,6 +14,7 @@ from typing import Any
 from .core import (
     RETRACE_VERSION,
     RetraceError,
+    diff_runs,
     load_run,
     run_directory,
     run_summary,
@@ -77,13 +79,45 @@ def _script_json(payload: dict[str, Any]) -> str:
     )
 
 
+def _collect_logs(
+    run: dict[str, Any],
+    run_dir: Path,
+    logs: dict[str, dict[str, dict[str, dict[str, Any]]]],
+) -> None:
+    for index, step in enumerate(run.get("steps", [])):
+        if not isinstance(step, dict):
+            continue
+        logs.setdefault(run["run_id"], {})[str(index)] = {
+            "stdout": _static_log(run_dir, step, "stdout"),
+            "stderr": _static_log(run_dir, step, "stderr"),
+        }
+
+
 def render_report(
-    project_root: Path | str, run_id: str, output: Path | str | None = None
+    project_root: Path | str,
+    run_id: str,
+    output: Path | str | None = None,
+    *,
+    compare_id: str | None = None,
 ) -> Path:
-    """Write a single-file offline HTML report for one run."""
+    """Write a single-file offline HTML report for a run or two-run diff."""
     root = Path(project_root).expanduser().resolve()
     run = load_run(root, run_id)
     run_dir = run_directory(root, run)
+    runs: list[dict[str, Any]] = [run]
+    run_dirs: list[Path] = [run_dir]
+    diff_payload: dict[str, Any] | None = None
+    if compare_id is not None:
+        if not isinstance(compare_id, str) or not compare_id.strip():
+            raise RetraceError("compare run id must be a non-empty string")
+        if compare_id == run_id:
+            raise RetraceError("choose two different runs to compare")
+        compare_run = load_run(root, compare_id)
+        compare_dir = run_directory(root, compare_run)
+        runs.append(compare_run)
+        run_dirs.append(compare_dir)
+        diff_payload = diff_runs(root, run_id, compare_id)
+
     try:
         template = INDEX_PATH.read_text(encoding="utf-8")
     except OSError as exc:
@@ -93,13 +127,8 @@ def render_report(
         raise RetraceError("UI template is missing the viewer script marker")
 
     logs: dict[str, dict[str, dict[str, dict[str, Any]]]] = {}
-    for index, step in enumerate(run.get("steps", [])):
-        if not isinstance(step, dict):
-            continue
-        logs.setdefault(run["run_id"], {})[str(index)] = {
-            "stdout": _static_log(run_dir, step, "stdout"),
-            "stderr": _static_log(run_dir, step, "stderr"),
-        }
+    for item, directory in zip(runs, run_dirs):
+        _collect_logs(item, directory, logs)
 
     payload: dict[str, Any] = {
         "generated_at": utc_now(),
@@ -113,29 +142,35 @@ def render_report(
         "runsPayload": {
             "project_name": root.name,
             "retrace_version": RETRACE_VERSION,
-            "runs": [run_summary(run)],
+            "runs": [run_summary(item) for item in runs],
         },
-        "runs": {run["run_id"]: run},
+        "runs": {item["run_id"]: item for item in runs},
         "logs": logs,
     }
+    if diff_payload is not None:
+        payload["diff"] = diff_payload
+        payload["diffPair"] = [run_id, compare_id]
     injected = (
         "<script>window.__RETRACE_STATIC__ = " + _script_json(payload) + ";</script>\n"
     )
     html = template.replace(marker, injected + marker, 1)
 
+    default_name = (
+        f"retrace-compare-{run['run_id']}-{compare_id}.html"
+        if compare_id is not None
+        else f"retrace-{run['run_id']}.html"
+    )
     target = (
-        Path(output).expanduser()
-        if output is not None
-        else Path.cwd() / f"retrace-{run['run_id']}.html"
+        Path(output).expanduser() if output is not None else Path.cwd() / default_name
     )
     if target.is_dir():
-        target = target / f"retrace-{run['run_id']}.html"
+        target = target / default_name
     target = target.resolve()
-    try:
-        target.relative_to(run_dir.resolve())
-    except ValueError:
-        pass
-    else:
+    for directory in run_dirs:
+        try:
+            target.relative_to(directory.resolve())
+        except ValueError:
+            continue
         raise RetraceError("report path must be outside the run directory")
     try:
         target.parent.mkdir(parents=True, exist_ok=True)
