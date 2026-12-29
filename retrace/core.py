@@ -27,7 +27,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 SCHEMA_VERSION = 1
-RETRACE_VERSION = "0.9.2"
+RETRACE_VERSION = "0.9.3"
 STATE_DIR = ".retrace"
 RUNS_DIR = "runs"
 RUN_FILE = "run.json"

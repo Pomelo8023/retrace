@@ -125,7 +125,16 @@ body::after{
 .recent-actions{display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-left:auto}
 #recentMsg:empty{display:none}
 .btn:focus-visible,.recent-item:focus-visible,a:focus-visible{outline:2px solid rgba(34,211,238,.78); outline-offset:2px}
-.recent-list{display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px}
+.recent-toolbar{display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin:0 0 12px}
+.recent-search{flex:1 1 220px; min-width:180px}
+.card .recent-search input{margin-top:0; padding:9px 12px; font-size:12.5px}
+.recent-filters{display:flex; gap:6px; flex-wrap:wrap}
+.filter-chip{border:1px solid rgba(255,255,255,.11); background:rgba(255,255,255,.035); color:#9fb8c8; font:inherit; font-size:12px; padding:7px 11px; border-radius:999px; cursor:pointer; transition:.16s ease; white-space:nowrap}
+.filter-chip:hover{border-color:rgba(34,211,238,.35); color:#d7eef5}
+.filter-chip.active{border-color:rgba(34,211,238,.5); background:rgba(34,211,238,.12); color:#bdf5fd}
+.filter-chip:focus-visible{outline:2px solid rgba(34,211,238,.78); outline-offset:2px}
+.recent-count{color:var(--dim); font-size:12px; white-space:nowrap; margin-left:auto}
+.recent-list{display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; max-height:560px; overflow-y:auto; padding-right:2px}
 .recent-entry{display:flex; align-items:stretch; gap:8px; min-width:0}
 .recent-entry.selected .recent-item{border-color:rgba(34,211,238,.55); background:rgba(34,211,238,.09)}
 .recent-entry .recent-item{flex:1; min-width:0}
@@ -306,6 +315,18 @@ footer a:hover{text-decoration:underline}
           <button class="btn ghost small" id="refreshRecent" type="button" aria-label="刷新最近的运行">刷新</button>
         </div>
       </div>
+      <div class="recent-toolbar" id="recentToolbar">
+        <div class="recent-search">
+          <input id="recentSearch" type="search" placeholder="搜索任务名、运行 ID 或失败步骤…" autocomplete="off" aria-label="搜索运行记录">
+        </div>
+        <div class="recent-filters" role="group" aria-label="按运行状态筛选">
+          <button class="filter-chip active" type="button" data-status-filter="all" aria-pressed="true">全部</button>
+          <button class="filter-chip" type="button" data-status-filter="passed" aria-pressed="false">通过</button>
+          <button class="filter-chip" type="button" data-status-filter="failed" aria-pressed="false">失败</button>
+          <button class="filter-chip" type="button" data-status-filter="running" aria-pressed="false">运行中</button>
+        </div>
+        <span class="recent-count" id="recentCount"></span>
+      </div>
       <div class="form-msg" id="recentMsg" role="status" aria-live="polite"></div>
       <div class="recent-list" id="recentRuns" aria-live="polite">
         <div class="recent-empty">正在读取最近的运行记录…</div>
@@ -321,7 +342,7 @@ footer a:hover{text-decoration:underline}
 
 <script>
 const TOKEN = "__RETRACE_TOKEN__";
-const appState = { data: null, busy: false, selectedRuns: [] };
+const appState = { data: null, busy: false, selectedRuns: [], filterStatus: "all", filterQuery: "" };
 const $ = (id) => document.getElementById(id);
 
 async function api(path, payload, method = "GET") {
@@ -359,12 +380,30 @@ function formatRecentTime(value) {
   return date.toLocaleString("zh-CN", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false });
 }
 
+function updateRecentCount(total, shown) {
+  const count = $("recentCount");
+  if (count) count.textContent = total ? `显示 ${shown} / 共 ${total} 条` : "共 0 条";
+}
+
 function recentRunsHTML(runs) {
   if (!Array.isArray(runs) || !runs.length) {
+    updateRecentCount(0, 0);
     return '<div class="recent-empty">这个项目还没有运行记录。第一次用按这三步：① 点上方「打开示例运行记录」看看效果；② 在「写两行命令」里运行自己的任务；③ 回到这里点开最近一次运行，或按 04 开启手机访问。</div>';
   }
   const labels = { passed: "通过", failed: "失败", running: "运行中" };
-  return runs.map((run) => {
+  const query = (appState.filterQuery || "").trim().toLowerCase();
+  const statusFilter = appState.filterStatus || "all";
+  const filtered = runs.filter((run) => {
+    if (statusFilter !== "all" && run.status !== statusFilter) return false;
+    if (!query) return true;
+    return [run.project, run.run_id, run.failed_step, run.status, labels[run.status] || ""]
+      .some((value) => String(value || "").toLowerCase().includes(query));
+  });
+  updateRecentCount(runs.length, filtered.length);
+  if (!filtered.length) {
+    return '<div class="recent-empty">没有匹配的运行记录。试试换个关键词，或切回「全部」状态。</div>';
+  }
+  return filtered.map((run) => {
     const status = run.status || "unknown";
     const failed = run.failed_step ? ` · 失败于 ${run.failed_step}` : "";
     const steps = `${run.step_count ?? 0} 步${failed}`;
@@ -553,6 +592,29 @@ $("compareSelected").addEventListener("click", () => {
   const list = appState.selectedRuns || [];
   if (list.length !== 2) return;
   downloadReport(list[0], list[1]);
+});
+
+function renderRecentOnly() {
+  const recent = $("recentRuns");
+  if (recent && appState.data) recent.innerHTML = recentRunsHTML(appState.data.recent_runs || []);
+}
+
+$("recentSearch").addEventListener("input", () => {
+  appState.filterQuery = $("recentSearch").value || "";
+  renderRecentOnly();
+});
+
+$("recentToolbar").addEventListener("click", (event) => {
+  const chip = event.target.closest("[data-status-filter]");
+  if (!chip) return;
+  const value = chip.getAttribute("data-status-filter") || "all";
+  appState.filterStatus = value;
+  document.querySelectorAll("[data-status-filter]").forEach((button) => {
+    const active = button === chip;
+    button.classList.toggle("active", active);
+    button.setAttribute("aria-pressed", active ? "true" : "false");
+  });
+  renderRecentOnly();
 });
 
 async function refresh() {

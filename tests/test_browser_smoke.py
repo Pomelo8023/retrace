@@ -159,6 +159,58 @@ class BrowserSmokeTests(unittest.TestCase):
                         )
                         self.assertIn(f"#run={run_id}", href or "")
 
+                        # 桌面首页：搜索与状态筛选
+                        self.assertEqual(
+                            hub_page.locator("#recentRuns .recent-entry").count(), 5
+                        )
+                        self.assertIn(
+                            "显示 5 / 共 5 条",
+                            hub_page.locator("#recentCount").inner_text(),
+                        )
+                        hub_page.fill("#recentSearch", "big-log-task")
+                        self.assertEqual(
+                            hub_page.locator("#recentRuns .recent-entry").count(), 1
+                        )
+                        self.assertIn(
+                            "显示 1 / 共 5 条",
+                            hub_page.locator("#recentCount").inner_text(),
+                        )
+                        hub_page.fill("#recentSearch", "不存在的任务")
+                        self.assertEqual(
+                            hub_page.locator("#recentRuns .recent-entry").count(), 0
+                        )
+                        self.assertIn(
+                            "没有匹配",
+                            hub_page.locator("#recentRuns").inner_text(),
+                        )
+                        hub_page.fill("#recentSearch", "")
+                        expected_failed = sum(
+                            1
+                            for item in app.state()["recent_runs"]
+                            if item.get("status") == "failed"
+                        )
+                        hub_page.click('[data-status-filter="failed"]')
+                        self.assertEqual(
+                            hub_page.locator("#recentRuns .recent-entry").count(),
+                            expected_failed,
+                        )
+                        self.assertEqual(
+                            hub_page.locator(
+                                '[data-status-filter="failed"]'
+                            ).get_attribute("aria-pressed"),
+                            "true",
+                        )
+                        hub_page.click('[data-status-filter="all"]')
+                        self.assertEqual(
+                            hub_page.locator("#recentRuns .recent-entry").count(), 5
+                        )
+                        self.assertEqual(
+                            hub_page.locator(
+                                '[data-status-filter="all"]'
+                            ).get_attribute("aria-pressed"),
+                            "true",
+                        )
+
                         # 桌面首页：单次运行导出报告
                         with hub_page.expect_download() as single_download:
                             hub_page.locator(

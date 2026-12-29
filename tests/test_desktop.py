@@ -250,6 +250,20 @@ class DesktopHubTests(unittest.TestCase):
         self.assertNotEqual(fixed["run"]["run_id"], failed["run"]["run_id"])
         self.assertEqual(fixed["state"]["recent_runs"][0]["status"], "passed")
 
+    def test_state_caps_recent_runs_at_limit(self) -> None:
+        fake_runs = [{"run_id": f"run-{index}"} for index in range(60)]
+        with (
+            mock.patch("retrace.desktop.list_runs", return_value=fake_runs),
+            mock.patch(
+                "retrace.desktop.run_summary", side_effect=lambda run: dict(run)
+            ),
+        ):
+            state = self.app.state()
+        self.assertEqual(state["recent_limit"], 50)
+        self.assertEqual(len(state["recent_runs"]), 50)
+        self.assertEqual(state["recent_runs"][0]["run_id"], "run-0")
+        self.assertEqual(state["recent_runs"][-1]["run_id"], "run-49")
+
     def test_desktop_export_report_single_compare_and_errors(self) -> None:
         runs = self.app.state()["recent_runs"]
         left_id = runs[0]["run_id"]

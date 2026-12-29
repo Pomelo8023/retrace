@@ -47,6 +47,7 @@ DESKTOP_HTML = WEB_DIR / "desktop.html"
 DEMO_SOURCE = resource_dir() / "demo"
 MAX_BODY_BYTES = 1024 * 1024
 MAX_IMPORT_BYTES = MAX_IMPORT_ARCHIVE_BYTES
+RECENT_RUN_LIMIT = 50
 STATE_FILE = ".desktop-state.json"
 LOCK_FILE = ".desktop-instance.lock"
 INSTANCE_FILE = ".desktop-instance.json"
@@ -450,7 +451,8 @@ class DesktopApp:
                 "lan_enabled": self.lan_enabled,
                 "lan_url": self._lan_url(),
                 "sample_steps": self._sample_commands(),
-                "recent_runs": [run_summary(run) for run in runs[:6]],
+                "recent_runs": [run_summary(run) for run in runs[:RECENT_RUN_LIMIT]],
+                "recent_limit": RECENT_RUN_LIMIT,
                 "show_onboarding": not self._onboarding_dismissed,
             }
 
