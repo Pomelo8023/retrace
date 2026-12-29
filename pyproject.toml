@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "retrace-local"
-version = "0.9.1"
+version = "0.9.2"
 description = "Local-first run recorder with a Chinese glass UI, desktop demo hub, diff, rerun, and offline reports."
 readme = "README.en.md"
 requires-python = ">=3.9"

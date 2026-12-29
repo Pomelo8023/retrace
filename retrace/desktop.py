@@ -37,6 +37,7 @@ from .core import (
     run_manifest,
     run_summary,
 )
+from .report import render_report
 from .resources import resource_dir
 from .stats import compute_stats
 from .ui_server import create_ui_server, host_header_allowed
@@ -583,6 +584,51 @@ class DesktopApp:
         finally:
             shutil.rmtree(temp_dir, ignore_errors=True)
 
+    def build_report(self, run_id: Any, compare_id: Any = None) -> tuple[str, bytes]:
+        """Render a single-run or two-run offline HTML report and return it."""
+        if not isinstance(run_id, str) or not run_id.strip():
+            raise RetraceError("请指定要导出的运行记录")
+        run_id = run_id.strip()
+        compare: str | None = None
+        if compare_id is not None and compare_id != "":
+            if not isinstance(compare_id, str) or not compare_id.strip():
+                raise RetraceError("请选择两次不同的运行记录进行对比")
+            compare = compare_id.strip()
+            if compare == run_id:
+                raise RetraceError("请选择两次不同的运行记录进行对比")
+        temp_dir: Path | None = None
+        try:
+            temp_dir = Path(
+                tempfile.mkdtemp(prefix="retrace-report-", dir=self.workspace)
+            )
+            output = temp_dir / "report.html"
+            with self._lock:
+                report_path = render_report(
+                    self.current_project, run_id, output, compare_id=compare
+                )
+            data = report_path.read_bytes()
+        except RetraceError as exc:
+            message = str(exc).lower()
+            if compare and "different runs" in message:
+                friendly = "请选择两次不同的运行记录进行对比"
+            elif "not found" in message or "no such run" in message:
+                friendly = "找不到这次运行记录，可能已被删除；请刷新后重试"
+            elif "invalid" in message or "run id" in message:
+                friendly = "运行记录编号不正确，请刷新后重试"
+            else:
+                friendly = f"生成报告失败：{exc}"
+            raise RetraceError(friendly) from exc
+        except OSError as exc:
+            raise RetraceError(f"生成报告失败：{exc}") from exc
+        finally:
+            if temp_dir is not None:
+                shutil.rmtree(temp_dir, ignore_errors=True)
+        if compare:
+            filename = f"retrace-compare-{run_id}-{compare}.html"
+        else:
+            filename = f"retrace-report-{run_id}.html"
+        return filename, data
+
     def close(self) -> None:
         with self._lock:
             lan, lan_thread = self._lan, self._lan_thread
@@ -658,9 +704,26 @@ class DesktopHandler(BaseHTTPRequestHandler):
                 if not self._authorized():
                     return self._deny()
                 return self._send_json(self.app.state())
+            if path == "/api/report":
+                if not self._authorized():
+                    return self._deny()
+                query = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+                filename, data = self.app.build_report(
+                    query.get("run", [""])[0],
+                    query.get("compare", [""])[0] or None,
+                )
+                return self._send_bytes(
+                    data,
+                    "text/html; charset=utf-8",
+                    extra_headers={
+                        "Content-Disposition": f'attachment; filename="{filename}"',
+                    },
+                )
             if path.startswith("/api/"):
                 return self._send_json({"error": "not found"}, status=404)
             return self._send_text("Not found", status=404)
+        except RetraceError as exc:
+            return self._send_json({"error": str(exc)}, status=400)
         except Exception as exc:  # noqa: BLE001 - boundary handler
             self.log_error("desktop GET error: %r", exc)
             return self._send_json({"error": "本地控制台内部错误"}, status=500)

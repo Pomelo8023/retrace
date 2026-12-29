@@ -126,6 +126,11 @@ body::after{
 #recentMsg:empty{display:none}
 .btn:focus-visible,.recent-item:focus-visible,a:focus-visible{outline:2px solid rgba(34,211,238,.78); outline-offset:2px}
 .recent-list{display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px}
+.recent-entry{display:flex; align-items:stretch; gap:8px; min-width:0}
+.recent-entry.selected .recent-item{border-color:rgba(34,211,238,.55); background:rgba(34,211,238,.09)}
+.recent-entry .recent-item{flex:1; min-width:0}
+.recent-tools{display:flex; flex-direction:column; justify-content:center; gap:6px; flex:0 0 auto}
+.recent-tools .btn{padding:6px 9px; font-size:11.5px; border-radius:9px; line-height:1.25}
 .recent-item{display:flex; align-items:center; gap:12px; padding:13px 14px; border-radius:14px; border:1px solid rgba(255,255,255,.08); background:rgba(3,10,18,.38); color:var(--text); text-decoration:none; transition:.16s ease}
 .recent-item:hover{border-color:rgba(34,211,238,.35); background:rgba(34,211,238,.06); transform:translateY(-1px)}
 .recent-dot{width:9px;height:9px;border-radius:50%;flex:0 0 auto;background:var(--green);box-shadow:0 0 0 4px rgba(52,211,153,.12)}
@@ -295,6 +300,7 @@ footer a:hover{text-decoration:underline}
       <div class="recent-head">
         <div class="recent-summary" id="recentSummary" hidden></div>
         <div class="recent-actions">
+          <button class="btn primary small" id="compareSelected" type="button" disabled title="在下方点两次「加入对比」，再点这里导出离线对比报告">导出对比报告 (0/2)</button>
           <button class="btn ghost small" id="importRunBtn" type="button" title="导入别人分享的 Retrace 运行包 (.zip)">导入运行包…</button>
           <input id="importFile" type="file" accept=".zip,application/zip" hidden>
           <button class="btn ghost small" id="refreshRecent" type="button" aria-label="刷新最近的运行">刷新</button>
@@ -315,7 +321,7 @@ footer a:hover{text-decoration:underline}
 
 <script>
 const TOKEN = "__RETRACE_TOKEN__";
-const appState = { data: null, busy: false };
+const appState = { data: null, busy: false, selectedRuns: [] };
 const $ = (id) => document.getElementById(id);
 
 async function api(path, payload, method = "GET") {
@@ -364,14 +370,22 @@ function recentRunsHTML(runs) {
     const steps = `${run.step_count ?? 0} 步${failed}`;
     const time = formatRecentTime(run.started_at);
     const href = `${appState.data.viewer_url}#run=${encodeURIComponent(run.run_id)}`;
-    return `<a class="recent-item" href="${href}" target="_blank" rel="noopener">
-      <span class="recent-dot ${status}"></span>
-      <span class="recent-main">
-        <span class="recent-title">${escapeHTML(run.project || "未命名任务")}</span>
-        <span class="recent-meta">${escapeHTML(String(run.run_id || ""))} · ${escapeHTML(steps)} · ${escapeHTML(time)}</span>
+    const selected = (appState.selectedRuns || []).includes(run.run_id);
+    const id = escapeHTML(String(run.run_id || ""));
+    return `<div class="recent-entry${selected ? " selected" : ""}">
+      <a class="recent-item" href="${href}" target="_blank" rel="noopener">
+        <span class="recent-dot ${status}"></span>
+        <span class="recent-main">
+          <span class="recent-title">${escapeHTML(run.project || "未命名任务")}</span>
+          <span class="recent-meta">${escapeHTML(String(run.run_id || ""))} · ${escapeHTML(steps)} · ${escapeHTML(time)}</span>
+        </span>
+        <span class="recent-state ${status}">${escapeHTML(labels[status] || status)}</span>
+      </a>
+      <span class="recent-tools">
+        <button class="btn ghost small" type="button" data-report-run="${id}" title="下载这次运行的中文离线 HTML 报告">导出报告</button>
+        <button class="btn ${selected ? "primary" : "ghost"} small" type="button" data-compare-run="${id}" aria-pressed="${selected ? "true" : "false"}" title="选择两次运行后可导出离线对比报告">${selected ? "已选对比" : "加入对比"}</button>
       </span>
-      <span class="recent-state ${status}">${escapeHTML(labels[status] || status)}</span>
-    </a>`;
+    </div>`;
   }).join("");
 }
 
@@ -405,6 +419,9 @@ function applyState(data) {
   $("runCount").textContent = String(data.run_count ?? 0);
   $("version").textContent = "v" + (data.version || "—");
   $("workspacePath").textContent = data.workspace || "工作目录";
+  const existingIds = new Set((data.recent_runs || []).map((run) => run.run_id));
+  appState.selectedRuns = (appState.selectedRuns || []).filter((id) => existingIds.has(id));
+  updateCompareControls();
   const recent = $("recentRuns");
   if (recent) recent.innerHTML = recentRunsHTML(data.recent_runs || []);
   const summary = $("recentSummary");
@@ -451,6 +468,92 @@ function applyState(data) {
     url.className = "phone-url off";
   }
 }
+
+function updateCompareControls() {
+  const button = $("compareSelected");
+  if (!button) return;
+  const count = (appState.selectedRuns || []).length;
+  button.disabled = count !== 2;
+  button.textContent = count === 2 ? "导出对比报告 (2)" : `导出对比报告 (${count}/2)`;
+}
+
+function parseDownloadName(disposition, fallback) {
+  const match = /filename="([^"]+)"/i.exec(disposition || "");
+  return match ? match[1] : fallback;
+}
+
+async function downloadReport(runId, compareId) {
+  const params = new URLSearchParams({ run: runId });
+  if (compareId) params.set("compare", compareId);
+  setMsg("recentMsg", compareId ? "正在生成离线对比报告…" : "正在生成离线报告…");
+  try {
+    let response;
+    try {
+      response = await fetch("/api/report?" + params.toString(), {
+        cache: "no-store",
+        headers: { "X-Retrace-Desktop-Token": TOKEN },
+      });
+    } catch (error) {
+      throw new Error("连接不上本地控制台，请重新打开 Retrace");
+    }
+    if (!response.ok) {
+      let data = {};
+      try { data = await response.json(); } catch (error) { /* ignore */ }
+      throw new Error((data && data.error) || `生成失败（${response.status}）`);
+    }
+    const blob = await response.blob();
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = parseDownloadName(
+      response.headers.get("Content-Disposition"),
+      compareId ? "retrace-compare.html" : "retrace-report.html"
+    );
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
+    setMsg("recentMsg", compareId ? "对比报告已生成，已开始下载。" : "离线报告已生成，已开始下载。", "ok");
+  } catch (error) {
+    setMsg("recentMsg", error.message, "error");
+  }
+}
+
+function toggleCompareSelection(runId) {
+  const id = String(runId || "");
+  if (!id) return;
+  const list = appState.selectedRuns || [];
+  const index = list.indexOf(id);
+  if (index >= 0) {
+    list.splice(index, 1);
+  } else {
+    if (list.length >= 2) {
+      setMsg("recentMsg", "最多选择两次运行进行对比；请先取消一次已选运行。", "error");
+      return;
+    }
+    list.push(id);
+  }
+  appState.selectedRuns = list;
+  if (appState.data) applyState(appState.data);
+  const count = list.length;
+  setMsg("recentMsg", count === 0 ? "" : count === 1 ? "已选 1 次运行，再选另一次即可导出对比报告。" : "已选 2 次运行，点「导出对比报告」即可下载。");
+}
+
+$("recentRuns").addEventListener("click", (event) => {
+  const reportButton = event.target.closest("[data-report-run]");
+  if (reportButton) {
+    downloadReport(reportButton.getAttribute("data-report-run"));
+    return;
+  }
+  const compareButton = event.target.closest("[data-compare-run]");
+  if (compareButton) toggleCompareSelection(compareButton.getAttribute("data-compare-run"));
+});
+
+$("compareSelected").addEventListener("click", () => {
+  const list = appState.selectedRuns || [];
+  if (list.length !== 2) return;
+  downloadReport(list[0], list[1]);
+});
 
 async function refresh() {
   const recentMsg = $("recentMsg");

@@ -159,6 +159,63 @@ class BrowserSmokeTests(unittest.TestCase):
                         )
                         self.assertIn(f"#run={run_id}", href or "")
 
+                        # 桌面首页：单次运行导出报告
+                        with hub_page.expect_download() as single_download:
+                            hub_page.locator(
+                                "#recentRuns [data-report-run]"
+                            ).first.click()
+                        downloaded = single_download.value
+                        self.assertTrue(
+                            downloaded.suggested_filename.startswith("retrace-report-")
+                        )
+                        single_path = root / "hub-single-report.html"
+                        downloaded.save_as(single_path)
+                        self.assertIn(
+                            "runsPayload", single_path.read_text(encoding="utf-8")
+                        )
+
+                        # 桌面首页：选择两次运行导出离线对比报告
+                        hub_page.locator("#recentRuns [data-compare-run]").nth(
+                            0
+                        ).click()
+                        self.assertIn(
+                            "导出对比报告 (1/2)",
+                            hub_page.locator("#compareSelected").inner_text(),
+                        )
+                        self.assertTrue(
+                            hub_page.locator("#compareSelected").is_disabled()
+                        )
+                        hub_page.locator("#recentRuns [data-compare-run]").nth(
+                            1
+                        ).click()
+                        self.assertEqual(
+                            hub_page.locator("#compareSelected").inner_text(),
+                            "导出对比报告 (2)",
+                        )
+                        self.assertFalse(
+                            hub_page.locator("#compareSelected").is_disabled()
+                        )
+                        with hub_page.expect_download() as compare_download:
+                            hub_page.click("#compareSelected")
+                        compare_file = compare_download.value
+                        self.assertTrue(
+                            compare_file.suggested_filename.startswith(
+                                "retrace-compare-"
+                            )
+                        )
+                        compare_path = root / "hub-compare-report.html"
+                        compare_file.save_as(compare_path)
+                        compare_html = compare_path.read_text(encoding="utf-8")
+                        self.assertIn('"diffPair"', compare_html)
+                        self.assertIn(
+                            '"diff"',
+                            compare_html,
+                        )
+                        self.assertIn(
+                            "对比报告已生成",
+                            hub_page.locator("#recentMsg").inner_text(),
+                        )
+
                         for width in (768, 390):
                             mobile_hub = browser.new_page(
                                 viewport={"width": width, "height": 900}

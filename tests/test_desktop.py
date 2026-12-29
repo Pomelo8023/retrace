@@ -250,6 +250,46 @@ class DesktopHubTests(unittest.TestCase):
         self.assertNotEqual(fixed["run"]["run_id"], failed["run"]["run_id"])
         self.assertEqual(fixed["state"]["recent_runs"][0]["status"], "passed")
 
+    def test_desktop_export_report_single_compare_and_errors(self) -> None:
+        runs = self.app.state()["recent_runs"]
+        left_id = runs[0]["run_id"]
+        right_id = runs[1]["run_id"]
+
+        with self._get(f"/api/report?run={left_id}", token=self.app.token) as resp:
+            body = resp.read().decode("utf-8")
+            self.assertIn("text/html", resp.headers.get("Content-Type", ""))
+            self.assertIn(
+                f"retrace-report-{left_id}.html",
+                resp.headers.get("Content-Disposition", ""),
+            )
+        self.assertIn(left_id, body)
+        self.assertNotIn('"diffPair"', body)
+
+        compare_url = f"/api/report?run={left_id}&compare={right_id}"
+        with self._get(compare_url, token=self.app.token) as resp:
+            compare_body = resp.read().decode("utf-8")
+            self.assertIn(
+                f"retrace-compare-{left_id}-{right_id}.html",
+                resp.headers.get("Content-Disposition", ""),
+            )
+        self.assertIn(f'"diffPair":["{left_id}","{right_id}"]', compare_body)
+
+        with self.assertRaises(urllib.error.HTTPError) as denied:
+            self._get(f"/api/report?run={left_id}")
+        self.assertEqual(denied.exception.code, 403)
+
+        with self.assertRaises(urllib.error.HTTPError) as same:
+            self._get(
+                f"/api/report?run={left_id}&compare={left_id}", token=self.app.token
+            )
+        self.assertEqual(same.exception.code, 400)
+        self.assertIn("两次不同", same.exception.read().decode("utf-8"))
+
+        with self.assertRaises(urllib.error.HTTPError) as missing:
+            self._get("/api/report?run=no-such-run", token=self.app.token)
+        self.assertEqual(missing.exception.code, 400)
+        self.assertIn("找不到", missing.exception.read().decode("utf-8"))
+
     def test_desktop_rejects_untrusted_host_header(self) -> None:
         request = urllib.request.Request(
             self.base + "/",
