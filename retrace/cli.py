@@ -9,6 +9,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
+from .audit import scan_run, scan_runs
 from .completions import completion_script
 from .core import (
     RETRACE_VERSION,
@@ -16,6 +17,7 @@ from .core import (
     branch_from,
     diff_runs,
     export_run,
+    import_run,
     init_project,
     list_runs,
     load_manifest,
@@ -682,12 +684,79 @@ def cmd_ui(args: argparse.Namespace) -> int:
 def cmd_export(args: argparse.Namespace) -> int:
     try:
         project_root = _project_dir(args.project)
+        report = scan_run(project_root, args.run_id)
         path = export_run(project_root, args.run_id, args.output)
     except RetraceError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
+    if report["total_matches"]:
+        print(
+            f"warning: {report['total_matches']} possible secret match(es) found in "
+            f"{report['files_with_findings']} file(s). Run `retrace scan {args.run_id} "
+            "--fix` before sharing this archive.",
+            file=sys.stderr,
+        )
     print(f"Exported {args.run_id} -> {path}")
     return 0
+
+
+def cmd_import(args: argparse.Namespace) -> int:
+    try:
+        project_root = _project_dir(args.project)
+        run = import_run(project_root, args.archive, replace=args.replace)
+    except RetraceError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    print_run_summary(run)
+    print(f"Imported {run['run_id']} -> {run_directory(project_root, run)}")
+    return 0
+
+
+def cmd_scan(args: argparse.Namespace) -> int:
+    try:
+        project_root = _project_dir(args.project)
+        reports = scan_runs(project_root, args.run_id, fix=args.fix)
+    except RetraceError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    if args.json:
+        print(json.dumps(reports, ensure_ascii=False, indent=2))
+        return 0 if all(item["ok"] for item in reports) else 1
+    if not reports:
+        print("No runs to scan.")
+        return 0
+    for report in reports:
+        if report["clean"]:
+            print(f"OK {report['run_id']}: no likely secrets found.")
+            continue
+        if report["fixed"] and report["ok"]:
+            state = "fixed"
+        elif report["fixed"]:
+            state = "partially fixed"
+        else:
+            state = "needs attention"
+        print(
+            f"{report['run_id']}: {report['total_matches']} possible secret "
+            f"match(es) in {report['files_with_findings']} file(s) — {state}"
+        )
+        for finding in report["findings"]:
+            rules = ", ".join(finding.get("rules") or [])
+            detail = f"  - {finding['file']}: {finding['matches']} match(es)"
+            if rules:
+                detail += f" [{rules}]"
+            if report["fixed"]:
+                detail += (
+                    " -> redacted"
+                    if finding["fixed"]
+                    else f" ({finding['remaining']} remaining)"
+                )
+            print(detail)
+    if any(item["total_matches"] for item in reports) and not args.fix:
+        print(
+            "No secret values were printed. Run `retrace scan --fix` to redact "
+            "these files in place."
+        )
+    return 0 if all(item["ok"] for item in reports) else 1
 
 
 def cmd_desktop(args: argparse.Namespace) -> int:
@@ -851,6 +920,27 @@ def build_parser() -> argparse.ArgumentParser:
     export_parser.add_argument("-o", "--output", help="output zip path or directory")
     export_parser.add_argument("--project", default=".", help="project directory")
     export_parser.set_defaults(func=cmd_export)
+
+    import_parser = sub.add_parser(
+        "import", help="import a run zip exported by retrace export"
+    )
+    import_parser.add_argument("archive", help="run zip path")
+    import_parser.add_argument("--project", default=".", help="project directory")
+    import_parser.add_argument(
+        "--replace",
+        action="store_true",
+        help="overwrite an existing run with the same id",
+    )
+    import_parser.set_defaults(func=cmd_import)
+
+    scan_parser = sub.add_parser("scan", help="scan recorded runs for possible secrets")
+    scan_parser.add_argument("run_id", nargs="?", help="scan only this run id")
+    scan_parser.add_argument("--project", default=".", help="project directory")
+    scan_parser.add_argument(
+        "--fix", action="store_true", help="redact findings in place"
+    )
+    scan_parser.add_argument("--json", action="store_true", help="print JSON")
+    scan_parser.set_defaults(func=cmd_scan)
 
     ui_parser = sub.add_parser("ui", help="start the local read-only trace viewer")
     ui_parser.add_argument("--project", default=".", help="project directory")

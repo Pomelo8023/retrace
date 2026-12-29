@@ -15,17 +15,19 @@ import re
 import secrets
 import shutil
 import signal
+import stat
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import zipfile
 from datetime import datetime, timezone
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 SCHEMA_VERSION = 1
-RETRACE_VERSION = "0.8.0"
+RETRACE_VERSION = "0.9.0"
 STATE_DIR = ".retrace"
 RUNS_DIR = "runs"
 RUN_FILE = "run.json"
@@ -896,6 +898,193 @@ def export_run(
     except OSError as exc:
         raise RetraceError(f"cannot export run to {target}: {exc}") from exc
     return target
+
+
+MAX_IMPORT_ARCHIVE_BYTES = 64 * 1024 * 1024
+MAX_IMPORT_UNCOMPRESSED_BYTES = 256 * 1024 * 1024
+MAX_IMPORT_ENTRIES = 2000
+
+
+def _validate_import_log_paths(run: dict[str, Any], run_dir: Path) -> None:
+    root = run_dir.resolve()
+    for step in run.get("steps", []):
+        if not isinstance(step, dict):
+            continue
+        for field in ("stdout_path", "stderr_path"):
+            relative = step.get(field)
+            if not isinstance(relative, str) or not relative:
+                continue
+            candidate = (root / relative).resolve()
+            try:
+                candidate.relative_to(root)
+            except ValueError as exc:
+                raise RetraceError(
+                    f"imported run has a {field} outside the run directory: {relative}"
+                ) from exc
+
+
+def import_run(
+    project_root: Path | str,
+    archive: Path | str,
+    *,
+    replace: bool = False,
+) -> dict[str, Any]:
+    """Safely import a run zip produced by :func:`export_run`.
+
+    The archive must contain a single top-level directory named after the
+    run id with a valid ``run.json``. Extraction rejects absolute paths,
+    traversal, symlinks, encrypted entries and oversized archives.
+    """
+    root = Path(project_root).expanduser().resolve()
+    if not root.is_dir():
+        raise RetraceError(f"project directory not found: {root}")
+    source = Path(archive).expanduser()
+    if not source.is_file():
+        raise RetraceError(f"archive not found: {source}")
+    try:
+        archive_size = source.stat().st_size
+    except OSError as exc:
+        raise RetraceError(f"cannot stat archive: {exc}") from exc
+    if archive_size > MAX_IMPORT_ARCHIVE_BYTES:
+        raise RetraceError("archive is too large (limit 64 MiB)")
+
+    try:
+        archive_file = zipfile.ZipFile(source)
+    except (OSError, zipfile.BadZipFile) as exc:
+        raise RetraceError(f"not a valid zip archive: {exc}") from exc
+
+    with archive_file:
+        infos = archive_file.infolist()
+        if not infos:
+            raise RetraceError("archive is empty")
+        if len(infos) > MAX_IMPORT_ENTRIES:
+            raise RetraceError("archive contains too many files (limit 2000)")
+        total_size = 0
+        tops: set[str] = set()
+        files: list[tuple[zipfile.ZipInfo, PurePosixPath]] = []
+        seen_paths: set[str] = set()
+        for info in infos:
+            name = info.filename
+            if not name or "\x00" in name or "\\" in name:
+                raise RetraceError("archive contains an unsafe path")
+            if name.startswith("/") or re.match(r"^[A-Za-z]:", name):
+                raise RetraceError("archive contains an absolute path")
+            if info.flag_bits & 0x1:
+                raise RetraceError("encrypted zip entries are not supported")
+            mode = info.external_attr >> 16
+            if stat.S_ISLNK(mode):
+                raise RetraceError("archive contains a symbolic link")
+            pure = PurePosixPath(name)
+            if ".." in pure.parts:
+                raise RetraceError("archive contains a path traversal entry")
+            parts = [part for part in pure.parts if part not in ("", ".")]
+            if not parts:
+                continue
+            tops.add(parts[0])
+            if len(tops) > 1:
+                raise RetraceError(
+                    "archive must contain a single top-level run directory"
+                )
+            if info.is_dir():
+                continue
+            if len(parts) < 2:
+                raise RetraceError("archive contains a file outside the run directory")
+            relative_key = "/".join(parts[1:])
+            if relative_key in seen_paths:
+                raise RetraceError("archive contains duplicate file entries")
+            seen_paths.add(relative_key)
+            total_size += max(0, int(info.file_size))
+            if total_size > MAX_IMPORT_UNCOMPRESSED_BYTES:
+                raise RetraceError("archive expands beyond the 256 MiB limit")
+            files.append((info, PurePosixPath(*parts[1:])))
+
+        if len(tops) != 1:
+            raise RetraceError("archive is missing a run directory")
+        run_id = next(iter(tops))
+        if not _RUN_ID_RE.match(run_id):
+            raise RetraceError(f"archive has an invalid run id: {run_id}")
+        if not any(rel.as_posix() == RUN_FILE for _, rel in files):
+            raise RetraceError("archive is missing run.json")
+
+        state_dir = root / STATE_DIR
+        runs_dir = state_dir / RUNS_DIR
+        try:
+            runs_dir.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            raise RetraceError(f"cannot prepare runs directory: {exc}") from exc
+        target = runs_dir / run_id
+        if target.exists() and not replace:
+            raise RetraceError(
+                f"run already exists: {run_id} (use --replace to overwrite)"
+            )
+
+        try:
+            temp_context = tempfile.TemporaryDirectory(
+                prefix=".retrace-import-", dir=state_dir
+            )
+        except OSError as exc:
+            raise RetraceError(f"cannot create import workspace: {exc}") from exc
+        with temp_context as temp_root:
+            run_dir = Path(temp_root) / "run"
+            run_dir.mkdir()
+            extracted = 0
+            for info, relative in files:
+                destination = (run_dir / relative).resolve()
+                try:
+                    destination.relative_to(run_dir.resolve())
+                except ValueError as exc:
+                    raise RetraceError(
+                        "archive contains a path traversal entry"
+                    ) from exc
+                try:
+                    destination.parent.mkdir(parents=True, exist_ok=True)
+                    with (
+                        archive_file.open(info) as source_handle,
+                        destination.open("wb") as target_handle,
+                    ):
+                        while True:
+                            chunk = source_handle.read(1024 * 1024)
+                            if not chunk:
+                                break
+                            extracted += len(chunk)
+                            if extracted > MAX_IMPORT_UNCOMPRESSED_BYTES:
+                                raise RetraceError(
+                                    "archive expands beyond the 256 MiB limit"
+                                )
+                            target_handle.write(chunk)
+                except RetraceError:
+                    raise
+                except (OSError, zipfile.BadZipFile) as exc:
+                    raise RetraceError(f"cannot extract archive: {exc}") from exc
+
+            run_path = run_dir / RUN_FILE
+            try:
+                data = json.loads(run_path.read_text(encoding="utf-8"))
+            except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+                raise RetraceError(f"archive run.json is invalid: {exc}") from exc
+            run = validate_run(data, expected_run_id=run_id)
+            _validate_import_log_paths(run, run_dir)
+            ensure_state_gitignore(root)
+
+            backup: Path | None = None
+            if target.exists():
+                backup = runs_dir / f".{run_id}.backup-{secrets.token_hex(4)}"
+                try:
+                    os.replace(target, backup)
+                except OSError as exc:
+                    raise RetraceError(f"cannot replace existing run: {exc}") from exc
+            try:
+                os.replace(run_dir, target)
+            except OSError as exc:
+                if backup is not None and backup.exists():
+                    try:
+                        os.replace(backup, target)
+                    except OSError:
+                        pass
+                raise RetraceError(f"cannot install imported run: {exc}") from exc
+            if backup is not None:
+                shutil.rmtree(backup, ignore_errors=True)
+            return run
 
 
 def run_summary(run: dict[str, Any]) -> dict[str, Any]:

@@ -34,3 +34,6 @@ Retrace is a local developer tool, not a sandbox or a hardened multi-tenant serv
 - Manifest paths, `cwd`, output globs, export targets, and report targets are checked against the project/run root, but local filesystem permissions remain the final boundary.
 
 If you find a path escape, HTML/script injection, arbitrary file read via the UI, or unsafe archive/report write, please report it privately.
+## Auditing existing runs
+
+Run `retrace scan --project .` to check existing `.retrace/runs/` records for likely secrets without printing secret values; `retrace scan --fix` redacts findings in place. `retrace import` validates shared run archives and rejects traversal, absolute paths, symlinks, encrypted entries, duplicates and oversized archives.

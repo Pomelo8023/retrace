@@ -42,7 +42,7 @@
   <a href="README.en.md">English</a>
 </p>
 
-给脚本或定时任务套一层轻量“黑匣子”：每次运行自动记下命令、耗时、退出码、日志与 SHA-256；能回看现场、对比运行、从失败步骤重跑，也能导出单文件离线报告。
+给脚本或定时任务套一层轻量“黑匣子”：每次运行自动记下命令、耗时、退出码、日志与 SHA-256；能回看现场、对比运行、从失败步骤重跑，也能打包/导入运行包、扫描疑似密钥并导出单文件离线报告。
 
 **Windows 用户不用装 Python、不用敲命令：下载 `Retrace.exe`，双击就能用中文界面。**
 
@@ -132,7 +132,8 @@
 | :--- | :--- |
 | **小白桌面版** | 双击 `Retrace.exe` 打开中文控制台；内置 3 次示例运行；不用命令行就能填写多步骤任务并运行；Windows 可直接用文件夹选择器打开已有项目，并自动记住上次项目；可一键开启手机只读访问；首页 **最近的运行** 支持手动刷新、点一下直接打开，并汇总运行数、通过率、失败次数与最常失败步骤；失败步骤会明确标出，改命令即可重试；重复双击不会启动多个实例。 |
 | **记录与追溯** | `retrace run` 按顺序执行步骤，失败即停；记录命令、耗时、退出码、stdout/stderr、声明的输入输出与 SHA-256，状态保存在 `.retrace/runs/<run-id>/`。 |
-| **对比与重跑** | 查看器内点击 **对比** 直接打开双运行对比页（标签变化、步骤增减、命令与日志摘要差异）；`retrace diff` 语义比较两次运行；`retrace rerun --from` 从指定步骤继续重跑，并记录重跑来源；`retrace export` 把整次运行打包成 zip。 |
+| **对比与重跑** | 查看器内点击 **对比** 直接打开双运行对比页（标签变化、步骤增减、命令与日志摘要差异）；`retrace diff` 语义比较两次运行；`retrace rerun --from` 从指定步骤继续重跑，并记录重跑来源；`retrace export` 把整次运行打包成 zip，`retrace import` 安全导入运行包（桌面首页“最近的运行”卡片也支持“导入运行包…”直接选择 zip）。 |
+| **分享与安全复核** | `retrace import` 校验运行包结构并拒绝路径穿越、绝对路径、符号链接、加密条目、重复路径和超大包；同名运行默认不覆盖，需显式 `--replace`。`retrace scan` 扫描已有运行记录里的疑似密钥（只显示文件、命中数量和规则名称，不打印密钥原文），`--fix` 可就地脱敏；终端 `retrace export` 发现疑似密钥时会在导出前提醒；`retrace report` 生成单文件离线报告。 |
 | **标签与分支** | `retrace run --label KEY=VALUE`（或 `--tag`）给运行打标签；`retrace branch <run-id> --reason "..."` 从任意运行派生一次新运行并继承标签，记录 `parent_run_id` 与 `branch_reason`；`retrace list/search --label` 按标签过滤；`diff` 单独列出标签变化。 |
 | **日志脱敏与隐私模式** | 默认对 GitHub / AWS / Slack / OpenAI 风格令牌、`Bearer`、URL 账号密码与 `password=/token=/secret=` 等赋值自动替换为 `[REDACTED]`；普通模式下命令运行期间按完整行/块流式脱敏后再写盘，步骤结束后再做一次完整扫描兜底；可用 `--redact <正则>` 或 manifest 的 `"redact"` 增加规则。更严格时使用 `retrace run --no-logs`、manifest `"record_logs": false` 或桌面版“隐私模式”复选框：不保存 stdout/stderr，仍保留命令、退出码、耗时、输入输出哈希与对比能力；查看器、离线报告和 MCP 会明确提示日志未保存。 |
 | **自动重跑与补全** | `retrace watch retrace.json` 轮询监听 manifest、步骤 `inputs` 与 `--path` 文件，变化后自动重跑；`retrace completion bash\|zsh\|fish\|powershell` 输出对应 shell 的补全脚本。 |
@@ -145,7 +146,7 @@
 | **只读与最小暴露面** | 运行记录查看器只有 `GET` 接口，默认监听 `127.0.0.1`；桌面控制 API 只监听本机并用随机令牌校验；日志路径限制在运行目录内，单次上限 2 MiB，并带 CSP、`nosniff`、`X-Frame-Options: DENY` 等安全头；查看器与桌面控制台只接受 `localhost` 或 IP 字面量 Host，拒绝陌生域名以防 DNS rebinding。 |
 
 > [!NOTE]
-> **适用范围**：v0.7 面向线性 shell 步骤和 cron 任务，任一步失败即停止。它不是 DAG 工作流平台，不做并行调度、容器隔离、账号体系或 SaaS；重跑/分支是便捷重跑，不会恢复缺失输入，也不会撤销副作用。普通脱敏会在命令运行期间流式写入已脱敏日志，并在步骤结束后完整扫描兜底；跨行自定义规则或超长无换行分块仍可能在结束扫描前短暂出现原文，因此它不是隔离沙箱，高敏感任务请直接使用 `--no-logs` / `"record_logs": false`。
+> **适用范围**：v0.9 面向线性 shell 步骤和 cron 任务，任一步失败即停止。它不是 DAG 工作流平台，不做并行调度、容器隔离、账号体系或 SaaS；重跑/分支是便捷重跑，不会恢复缺失输入，也不会撤销副作用。普通脱敏会在命令运行期间流式写入已脱敏日志，并在步骤结束后完整扫描兜底；跨行自定义规则或超长无换行分块仍可能在结束扫描前短暂出现原文，因此它不是隔离沙箱，高敏感任务请直接使用 `--no-logs` / `"record_logs": false`。
 
 ---
 
@@ -189,6 +190,9 @@ python3 -m retrace diff "$RUN_B" "$RUN_A" --project examples/hello || true
 python3 -m retrace rerun "$RUN_A" --from summarize --project examples/hello --reason "只重跑汇总"
 python3 -m retrace branch "$RUN_A" --project examples/hello --reason "尝试新的汇总逻辑" --label stage=experiment
 python3 -m retrace report "$RUN_A" --project examples/hello -o retrace-report.html
+python3 -m retrace export "$RUN_A" --project examples/hello -o run.zip
+mkdir -p /tmp/hello-imported && python3 -m retrace import run.zip --project /tmp/hello-imported
+python3 -m retrace scan --project examples/hello
 ```
 
 ### 标签、分支与双运行对比
@@ -219,7 +223,7 @@ retrace diff <left-run-id> <right-run-id>
 retrace run retrace.json --redact "CUSTOM_[A-Z0-9]{16}"
 ```
 
-或在 `retrace.json` 顶层写 `"redact": ["CUSTOM_[A-Z0-9]{16}"]`。脱敏覆盖：命令、stdout/stderr 日志、错误信息、`cwd`、输入输出路径、项目名、标签、分支原因、`run.json` 与保存的 `manifest.json`。**边界**：脱敏发生在步骤执行结束之后（执行期间日志文件短暂保留原文），且重跑/分支使用已脱敏的保存版 manifest，因此命令本身含密钥时重跑得到的命令会是 `[REDACTED]`；它是防误提交/误分享的保险，不是密钥保险箱。
+或在 `retrace.json` 顶层写 `"redact": ["CUSTOM_[A-Z0-9]{16}"]`。脱敏覆盖：命令、stdout/stderr 日志、错误信息、`cwd`、输入输出路径、项目名、标签、分支原因、`run.json` 与保存的 `manifest.json`。**边界**：普通模式会在命令执行期间按完整行/块流式脱敏后再写盘，并在步骤结束后再完整扫描一次兜底；跨行自定义规则或超长无换行分块仍可能在结束扫描前短暂出现原文。重跑/分支使用已脱敏的保存版 manifest，因此命令本身含密钥时重跑得到的命令会是 `[REDACTED]`；它是防误提交/误分享的保险，不是密钥保险箱。已有历史记录可用 `retrace scan` 复核，`retrace scan --fix` 可就地脱敏。
 
 ### 监听文件自动重跑与 shell 补全
 
@@ -458,7 +462,7 @@ Make、just、Task 是任务运行器，擅长“把命令跑起来”；cron �
 
 <br>
 
-v0.6.0 起默认开启基础脱敏，会处理命令、stdout/stderr 日志、错误、`cwd`、输入输出路径、项目名、标签、分支原因、`run.json` 与保存的 `manifest.json` 中常见的 token / 密码模式；也可以用 `--redact` 或 manifest 的 `"redact"` 增加自定义规则。v0.7.0 起普通模式在命令运行期间按完整行/块流式脱敏后再写入日志文件，步骤结束后再完整扫描一次兜底；跨行自定义规则或超长无换行分块仍可能在结束扫描前短暂出现原文。需要更强保护时直接使用隐私模式：`retrace run --no-logs`、manifest `"record_logs": false`、`rerun` / `branch --no-logs` 或桌面版“隐私模式”复选框会直接丢弃子进程 stdout/stderr，不把原始日志写到磁盘，只保留命令、退出码、耗时、输入输出哈希与步骤状态。它不是沙箱也不是密钥保险箱：非常见格式的密钥需要自己写正则，`env_allowlist` 只记录变量是否存在及其值 SHA-256（低熵值可能被猜出，**不要把密钥放进去**）。分享运行目录、手机链接或 `report.html` 前仍建议人工检查；需要严格保护输出内容时直接开启隐私模式，并在脚本里过滤敏感信息。
+v0.6.0 起默认开启基础脱敏，会处理命令、stdout/stderr 日志、错误、`cwd`、输入输出路径、项目名、标签、分支原因、`run.json` 与保存的 `manifest.json` 中常见的 token / 密码模式；也可以用 `--redact` 或 manifest 的 `"redact"` 增加自定义规则。v0.7.0 起普通模式在命令运行期间按完整行/块流式脱敏后再写入日志文件，步骤结束后再完整扫描一次兜底；跨行自定义规则或超长无换行分块仍可能在结束扫描前短暂出现原文。需要更强保护时直接使用隐私模式：`retrace run --no-logs`、manifest `"record_logs": false`、`rerun` / `branch --no-logs` 或桌面版“隐私模式”复选框会直接丢弃子进程 stdout/stderr，不把原始日志写到磁盘，只保留命令、退出码、耗时、输入输出哈希与步骤状态。它不是沙箱也不是密钥保险箱：非常见格式的密钥需要自己写正则，`env_allowlist` 只记录变量是否存在及其值 SHA-256（低熵值可能被猜出，**不要把密钥放进去**）。分享运行目录、手机链接或 `report.html` 前建议先跑 `retrace scan --fix` 复核已有记录；需要严格保护输出内容时直接开启隐私模式，并在脚本里过滤敏感信息。
 
 </details>
 

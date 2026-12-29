@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 COMMANDS = (
-    "init run list search stats doctor prune mcp branch watch show export ui desktop "
-    "diff rerun report completion"
+    "init run list search stats doctor prune mcp branch watch show export import scan "
+    "ui desktop diff rerun report completion"
 )
 
 SHELLS = ("bash", "zsh", "fish", "powershell")
@@ -29,6 +29,8 @@ COMMAND_OPTIONS: dict[str, tuple[str, ...]] = {
     "mcp": ("--project",),
     "show": ("--project", "--json"),
     "export": ("--project", "-o", "--output"),
+    "import": ("--project", "--replace"),
+    "scan": ("--project", "--fix", "--json"),
     "ui": ("--project", "--host", "--port", "--no-open", "--verbose"),
     "desktop": ("--workspace", "--port", "--no-open", "--self-test"),
     "diff": ("--project", "--json"),
@@ -60,6 +62,8 @@ ZSH_DESCRIPTIONS = {
     "watch": "rerun when watched files change",
     "show": "show one recorded run",
     "export": "zip one run directory",
+    "import": "import a run zip exported by retrace export",
+    "scan": "scan recorded runs for possible secrets",
     "ui": "start the read-only trace viewer",
     "desktop": "open the Chinese desktop console",
     "diff": "compare two recorded runs",
@@ -79,7 +83,7 @@ ZSH_OPTION_SPECS = {
     "--tag": "--tag[alias for --label]:label:",
     "--redact": "--redact[redact regex]:regex:",
     "--no-logs": "--no-logs[do not save stdout/stderr]",
-    "--fix": "--fix[create safe .retrace/.gitignore only]",
+    "--fix": "--fix[apply safe automatic fixes]",
     "--keep": "--keep[runs to keep]:number:",
     "--dry-run": "--dry-run[do not execute or write a run]",
     "--yes": "--yes[confirm removal without prompting]",
@@ -97,6 +101,7 @@ ZSH_OPTION_SPECS = {
     "--interval": "--interval[poll seconds]:seconds:",
     "--run-immediately": "--run-immediately[run once at start]",
     "--max-runs": "--max-runs[exit after N runs]:number:",
+    "--replace": "--replace[overwrite an existing run with the same id]",
 }
 
 FISH_OPTION_SPECS = {
@@ -110,7 +115,7 @@ FISH_OPTION_SPECS = {
     "--tag": "-d 'Alias for --label' -r",
     "--redact": "-d 'Custom redact regex' -r",
     "--no-logs": "-d 'Do not save stdout/stderr'",
-    "--fix": "-d 'Create safe .retrace/.gitignore only'",
+    "--fix": "-d 'Apply safe automatic fixes'",
     "--keep": "-d 'Number of newest runs to keep' -r",
     "--dry-run": "-d 'Do not execute or write a run'",
     "--yes": "-d 'Confirm removal without prompting'",
@@ -128,6 +133,7 @@ FISH_OPTION_SPECS = {
     "--interval": "-d 'Polling interval seconds' -r",
     "--run-immediately": "-d 'Run once at start'",
     "--max-runs": "-d 'Exit after N runs' -r",
+    "--replace": "-d 'Overwrite an existing run with the same id'",
 }
 
 

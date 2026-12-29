@@ -121,7 +121,8 @@ body::after{
 .recent-head{display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; margin-bottom:12px}
 .recent-head h2{margin:0}
 .recent-head .recent-summary{margin:0}
-.recent-head .btn{margin-left:auto}
+.recent-head .btn{margin-left:0}
+.recent-actions{display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-left:auto}
 #recentMsg:empty{display:none}
 .btn:focus-visible,.recent-item:focus-visible,a:focus-visible{outline:2px solid rgba(34,211,238,.78); outline-offset:2px}
 .recent-list{display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px}
@@ -157,6 +158,7 @@ footer a:hover{text-decoration:underline}
   .top{margin-bottom:24px}
   .hero h1{letter-spacing:-.8px}
 }
+[hidden]{display:none!important}
 </style>
 </head>
 <body>
@@ -292,7 +294,11 @@ footer a:hover{text-decoration:underline}
       <p>这里列出这个项目最近的运行。点任意一条，会直接打开对应的运行记录详情，不需要再手动找 ID。</p>
       <div class="recent-head">
         <div class="recent-summary" id="recentSummary" hidden></div>
-        <button class="btn ghost small" id="refreshRecent" type="button" aria-label="刷新最近的运行">刷新</button>
+        <div class="recent-actions">
+          <button class="btn ghost small" id="importRunBtn" type="button" title="导入别人分享的 Retrace 运行包 (.zip)">导入运行包…</button>
+          <input id="importFile" type="file" accept=".zip,application/zip" hidden>
+          <button class="btn ghost small" id="refreshRecent" type="button" aria-label="刷新最近的运行">刷新</button>
+        </div>
       </div>
       <div class="form-msg" id="recentMsg" role="status" aria-live="polite"></div>
       <div class="recent-list" id="recentRuns" aria-live="polite">
@@ -582,6 +588,49 @@ $("pickFolder").addEventListener("click", async () => {
     if (tab) tab.close();
     setMsg("projectMsg", error.message, "error");
   } finally {
+    button.disabled = false;
+  }
+});
+
+$("importRunBtn").addEventListener("click", () => { $("importFile").click(); });
+
+$("importFile").addEventListener("change", async () => {
+  const input = $("importFile");
+  const file = input.files && input.files[0];
+  if (!file) return;
+  if (file.size > 64 * 1024 * 1024) {
+    setMsg("recentMsg", "导入失败：运行包不能超过 64 MB", "error");
+    input.value = "";
+    return;
+  }
+  const tab = preopenTab();
+  const button = $("importRunBtn");
+  button.disabled = true;
+  setMsg("recentMsg", "正在导入运行包…");
+  try {
+    let response;
+    try {
+      response = await fetch("/api/import", {
+        method: "POST",
+        cache: "no-store",
+        headers: { "X-Retrace-Desktop-Token": TOKEN, "Content-Type": "application/zip" },
+        body: file,
+      });
+    } catch (error) {
+      throw new Error("连接不上本地控制台，请重新打开 Retrace");
+    }
+    let data = {};
+    try { data = await response.json(); } catch (error) { /* ignore */ }
+    if (!response.ok) throw new Error((data && data.error) || `导入失败（${response.status}）`);
+    applyState(data.state);
+    const run = data.run || {};
+    setMsg("recentMsg", "已导入运行 " + (run.run_id || "") + "，正在打开。", "ok");
+    goToViewer(tab, data.state.viewer_url + (run.run_id ? "#run=" + encodeURIComponent(run.run_id) : ""));
+  } catch (error) {
+    if (tab) tab.close();
+    setMsg("recentMsg", "导入失败：" + error.message, "error");
+  } finally {
+    input.value = "";
     button.disabled = false;
   }
 });

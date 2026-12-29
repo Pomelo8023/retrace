@@ -18,6 +18,7 @@ import shutil
 import socket
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import urllib.parse
@@ -27,7 +28,15 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
-from .core import RETRACE_VERSION, RetraceError, list_runs, run_manifest, run_summary
+from .core import (
+    MAX_IMPORT_ARCHIVE_BYTES,
+    RETRACE_VERSION,
+    RetraceError,
+    import_run,
+    list_runs,
+    run_manifest,
+    run_summary,
+)
 from .resources import resource_dir
 from .stats import compute_stats
 from .ui_server import create_ui_server, host_header_allowed
@@ -36,6 +45,7 @@ WEB_DIR = resource_dir() / "web"
 DESKTOP_HTML = WEB_DIR / "desktop.html"
 DEMO_SOURCE = resource_dir() / "demo"
 MAX_BODY_BYTES = 1024 * 1024
+MAX_IMPORT_BYTES = MAX_IMPORT_ARCHIVE_BYTES
 STATE_FILE = ".desktop-state.json"
 LOCK_FILE = ".desktop-instance.lock"
 INSTANCE_FILE = ".desktop-instance.json"
@@ -511,6 +521,68 @@ class DesktopApp:
             },
         }
 
+    def import_bundle(self, data: bytes) -> dict[str, Any]:
+        """Import an uploaded run zip into the currently open project."""
+        if not data:
+            raise RetraceError("运行包是空的")
+        if len(data) > MAX_IMPORT_BYTES:
+            raise RetraceError("运行包不能超过 64 MB")
+        try:
+            temp_dir = Path(
+                tempfile.mkdtemp(prefix="retrace-upload-", dir=self.workspace)
+            )
+        except OSError as exc:
+            raise RetraceError(f"导入失败：{exc}") from exc
+        try:
+            archive = temp_dir / "upload.zip"
+            archive.write_bytes(data)
+            with self._lock:
+                run = import_run(self.current_project, archive)
+            return {"state": self.state(), "run": run_summary(run)}
+        except RetraceError as exc:
+            message = str(exc).lower()
+            if "already exists" in message:
+                friendly = "这个运行包已经导入过了（同一运行 ID 已存在）"
+            elif "not a valid zip" in message or "archive is empty" in message:
+                friendly = "这不是有效的运行包（请选择 Retrace 导出的 .zip 文件）"
+            elif "too large" in message or "expands beyond" in message:
+                friendly = "运行包太大了（压缩包不能超过 64 MB，解压后不能超过 256 MB）"
+            elif "too many files" in message:
+                friendly = "运行包里的文件太多了（最多 2000 个）"
+            elif any(
+                key in message
+                for key in (
+                    "unsafe path",
+                    "absolute path",
+                    "path traversal",
+                    "symbolic link",
+                    "encrypted",
+                    "duplicate file",
+                )
+            ):
+                friendly = "运行包包含不安全的路径或文件，已拒绝导入"
+            elif any(
+                key in message
+                for key in (
+                    "top-level",
+                    "missing a run directory",
+                    "missing run.json",
+                    "invalid run id",
+                    "outside the run directory",
+                    "run id mismatch",
+                )
+            ):
+                friendly = "运行包结构不正确，请确认是用 Retrace 导出的运行包"
+            elif "run.json is invalid" in message or "invalid run" in message:
+                friendly = "运行包里的运行记录已损坏，无法导入"
+            else:
+                friendly = f"导入失败：{exc}"
+            raise RetraceError(friendly) from exc
+        except OSError as exc:
+            raise RetraceError(f"导入失败：{exc}") from exc
+        finally:
+            shutil.rmtree(temp_dir, ignore_errors=True)
+
     def close(self) -> None:
         with self._lock:
             lan, lan_thread = self._lan, self._lan_thread
@@ -607,6 +679,8 @@ class DesktopHandler(BaseHTTPRequestHandler):
                 self.app.shutdown_event.set()
                 threading.Thread(target=self.server.shutdown, daemon=True).start()
                 return
+            if path == "/api/import":
+                return self._send_json(self.app.import_bundle(self._read_bytes()))
             payload = self._read_json()
             if path == "/api/dismiss-onboarding":
                 self.app.dismiss_onboarding()
@@ -672,6 +746,20 @@ class DesktopHandler(BaseHTTPRequestHandler):
             raise ValueError("invalid JSON body") from exc
         if not isinstance(data, dict):
             raise RetraceError("JSON body must be an object")
+        return data
+
+    def _read_bytes(self) -> bytes:
+        try:
+            length = int(self.headers.get("Content-Length", "-1"))
+        except ValueError as exc:
+            raise RetraceError("请求格式不正确") from exc
+        if length <= 0:
+            raise RetraceError("运行包是空的")
+        if length > MAX_IMPORT_BYTES:
+            raise RetraceError("运行包不能超过 64 MB")
+        data = self.rfile.read(length)
+        if len(data) != length:
+            raise RetraceError("上传未完成，请重试")
         return data
 
     def _serve_home(self) -> None:

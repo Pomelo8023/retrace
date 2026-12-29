@@ -36,13 +36,42 @@ DEFAULT_RAW_RULES: list[tuple[str, Any]] = [
         lambda match: f"{match.group(1)}{REPLACEMENT}@",
     ),
     (
-        r"(?i)\b(password|passwd|pwd|token|secret|api[_-]?key|access[_-]?key|client[_-]?secret)(\s*[:=]\s*)(['\"]?)([^\s'\"`;,]{6,})(['\"]?)",
+        r"(?i)(['\"]?\b(?:password|passwd|pwd|token|secret|api[_-]?key|access[_-]?key|client[_-]?secret)\b['\"]?)(\s*[:=]\s*)(['\"]?)(?!\[REDACTED\])([^\s'\"`;,]{6,})(['\"]?)",
         lambda match: (
             f"{match.group(1)}{match.group(2)}{match.group(3)}"
             f"{REPLACEMENT}{match.group(5)}"
         ),
     ),
 ]
+
+DEFAULT_RULE_LABELS: tuple[str, ...] = (
+    "GitHub 令牌",
+    "AWS Access Key",
+    "sk- 令牌",
+    "Slack 令牌",
+    "Bearer 令牌",
+    "URL 账号密码",
+    "密码/令牌赋值",
+)
+_SENSITIVE_KEYS = frozenset(
+    {
+        "password",
+        "passwd",
+        "pwd",
+        "token",
+        "secret",
+        "api_key",
+        "apikey",
+        "access_key",
+        "client_secret",
+        "authorization",
+    }
+)
+
+
+def rule_labels(extra_count: int = 0) -> list[str]:
+    """Return human labels aligned with rules from :func:`build_rules`."""
+    return [*DEFAULT_RULE_LABELS, *(["自定义规则"] * max(0, int(extra_count)))]
 
 
 def build_rules(
@@ -153,14 +182,21 @@ def redact_structure(
     if isinstance(value, list):
         return [redact_structure(item, active, skip_keys=skip_keys) for item in value]
     if isinstance(value, dict):
-        return {
-            key: (
-                item
-                if key in skip_keys
-                else redact_structure(item, active, skip_keys=skip_keys)
-            )
-            for key, item in value.items()
-        }
+        result: dict[str, Any] = {}
+        for key, item in value.items():
+            if key in skip_keys:
+                result[key] = item
+            elif (
+                isinstance(key, str)
+                and key.strip().lower().replace("-", "_") in _SENSITIVE_KEYS
+                and isinstance(item, str)
+                and item
+                and item != REPLACEMENT
+            ):
+                result[key] = REPLACEMENT
+            else:
+                result[key] = redact_structure(item, active, skip_keys=skip_keys)
+        return result
     return value
 
 
@@ -189,6 +225,7 @@ def redact_manifest_file(
 
 __all__ = [
     "DEFAULT_RAW_RULES",
+    "DEFAULT_RULE_LABELS",
     "REPLACEMENT",
     "STREAM_REDACT_THRESHOLD",
     "build_rules",
@@ -196,4 +233,5 @@ __all__ = [
     "redact_manifest_file",
     "redact_structure",
     "redact_text",
+    "rule_labels",
 ]
