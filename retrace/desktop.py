@@ -127,11 +127,9 @@ class _DesktopInstanceLock:
                 import msvcrt
 
                 handle.seek(0)
-                if not handle.read(1):
-                    handle.write(b"0")
-                    handle.flush()
-                handle.seek(0)
                 try:
+                    # Locking past EOF is valid on Windows and avoids reading a
+                    # byte that another instance may already hold locked.
                     msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
                 except OSError:
                     handle.close()
