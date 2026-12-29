@@ -61,11 +61,11 @@ Wrap a script or scheduled job in a lightweight black box: every run records com
 > Windows 10 / 11 (64-bit). Python and all runtime dependencies are bundled inside the executable.
 
 1. **Download** `Retrace.exe` from the [latest GitHub Release](https://github.com/Pomelo8023/retrace/releases/latest) (direct link: <https://github.com/Pomelo8023/retrace/releases/latest/download/Retrace.exe>).
-2. **Double-click it.** Your browser opens the Chinese desktop console at `http://127.0.0.1:xxxxx/`. On first launch a dismissible “第一次用？三步就够” (three steps to get started) guide appears at the top; click **知道了** to hide it permanently. If SmartScreen says “Windows protected your PC”, choose **More info → Run anyway** — normal for an unsigned open-source executable.
+2. **Double-click it.** Your browser opens the Chinese desktop console at `http://127.0.0.1:xxxxx/`. On first launch a dismissible “第一次用？三步就够” (three steps to get started) guide appears at the top; click **知道了** to hide it permanently. If SmartScreen says “Windows protected your PC”, choose **More info → Run anyway** — normal for an unsigned open-source executable. Double-clicking again while the desktop app is running reopens the existing page instead of starting duplicate background services.
 3. **Look at the sample first.** Click **打开示例运行记录**: three bundled runs (passed, failed, fixed by rerun) open in the Chinese record viewer with steps, logs, exit codes, hashes and rerun lineage.
-4. **Run your own task.** Back on the home page, type one command per line (for example `echo hello > hello.txt`) and click **开始运行并查看**, or paste an existing project folder path in card 3. Card 5, **最近的运行**, then lists the most recent runs; click one to open its details directly. Finishing a task opens that exact run, and a failed run jumps straight to the failed step with its error shown; edit the command and click again to retry. Click **退出桌面版** in the top-right corner when finished.
+4. **Run your own task.** Back on the home page, type one command per line (for example `echo hello > hello.txt`) and click **开始运行并查看**, or click **选择文件夹并打开** in card 3 (Windows opens the native folder picker), or paste an existing project folder path. Card 5, **最近的运行**, then lists the most recent runs; click one to open its details directly. Finishing a task opens that exact run, and a failed run jumps straight to the failed step with its error shown; edit the command and click again to retry. The next launch reopens the last project automatically. Click **退出桌面版** in the top-right corner when finished.
 
-Data stays in `%LOCALAPPDATA%\Retrace\workspace` on your PC. Closing the browser tab does not stop the program; double-click `Retrace.exe` again to reopen the console, or use the exit button to stop both the viewer and mobile access.
+Data stays in `%LOCALAPPDATA%\Retrace\workspace` on your PC. Closing the browser tab does not stop the program; double-click `Retrace.exe` again to reopen the console (and return to the last project), or use the exit button to stop both the viewer and mobile access. If Retrace is still running, a second double-click opens the existing page instead of starting a duplicate instance.
 
 <a id="mobile-read-only-viewer"></a>
 
@@ -87,7 +87,7 @@ A Chinese-first desktop console, responsive record viewer and mobile read-only v
 
 | Use case | What it does |
 | :--- | :--- |
-| **Beginner desktop app** | Double-click `Retrace.exe` for the Chinese console: bundled demo runs, a form to run multi-step tasks without a terminal, open an existing project folder, and one-click read-only mobile access. A **Recent runs** list on the home page opens any run with one click, shows a compact summary (run count, pass rate, failures and top failed step), marks failed steps clearly, and lets you edit the command and retry. |
+| **Beginner desktop app** | Double-click `Retrace.exe` for the Chinese console: bundled demo runs, a form to run multi-step tasks without a terminal, a native folder picker on Windows with last-project memory, and one-click read-only mobile access. A **Recent runs** list on the home page supports manual refresh and one-click open, shows a compact summary (run count, pass rate, failures and top failed step), marks failed steps clearly, and lets you edit the command and retry. A second double-click reuses the running instance. |
 | **Record & trace** | `retrace run` executes steps in order and stops on first failure; records command, duration, exit code, stdout/stderr, declared inputs/outputs and SHA-256 under `.retrace/runs/<run-id>/`. |
 | **Compare & rerun** | The viewer has an in-page **Compare** dialog for side-by-side run comparison (online viewer only; the offline report omits it); `retrace diff` compares two runs semantically; `retrace rerun --from` resumes from a chosen step; `retrace export` zips a run. |
 | **Labels & branches** | `retrace run --label KEY=VALUE` tags runs; `retrace branch <run-id> --reason "..."` forks a new run with inherited labels plus `parent_run_id` / `branch_reason`; `retrace list/search --label` filters; `diff` reports `label_changes`. |
@@ -266,13 +266,13 @@ Open the [latest GitHub Release](https://github.com/Pomelo8023/retrace/releases/
 
 Open the [latest GitHub Release](https://github.com/Pomelo8023/retrace/releases/latest) and grab:
 
-- `retrace_local-0.7.0-py3-none-any.whl` — installable wheel
-- `retrace_local-0.7.0.tar.gz` — source archive
+- `retrace_local-0.8.0-py3-none-any.whl` — installable wheel
+- `retrace_local-0.8.0.tar.gz` — source archive
 
 Install and verify:
 
 ```bash
-python3 -m pip install retrace_local-0.7.0-py3-none-any.whl
+python3 -m pip install retrace_local-0.8.0-py3-none-any.whl
 retrace --version
 retrace init ./demo
 retrace run ./demo/retrace.json

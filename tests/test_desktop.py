@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
 import tempfile
 import threading
@@ -10,8 +11,16 @@ import unittest
 import urllib.error
 import urllib.request
 from pathlib import Path
+from unittest import mock
 
-from retrace.desktop import DesktopApp, create_desktop_server
+from retrace.desktop import (
+    DesktopApp,
+    _DesktopInstanceLock,
+    _instance_info_path,
+    _read_instance_url,
+    _write_json_atomic,
+    create_desktop_server,
+)
 
 
 class DesktopHubTests(unittest.TestCase):
@@ -76,6 +85,11 @@ class DesktopHubTests(unittest.TestCase):
             html = response.read().decode("utf-8")
         self.assertIn("本地运行记录器", html)
         self.assertIn(self.app.token, html)
+        self.assertIn("选择文件夹并打开", html)
+        self.assertIn("检查新版本", html)
+        self.assertIn("刷新最近的运行", html)
+        self.assertEqual(html.count('id="taskCommands"'), 1)
+        self.assertEqual(self.app.state()["can_pick_folder"], os.name == "nt")
         with self.assertRaises(urllib.error.HTTPError) as ctx:
             self._get("/api/state")
         self.assertEqual(ctx.exception.code, 403)
@@ -123,6 +137,60 @@ class DesktopHubTests(unittest.TestCase):
             self.assertFalse(restarted.state()["show_onboarding"])
         finally:
             restarted.close()
+
+    def test_last_project_persists_and_missing_project_falls_back(self) -> None:
+        project = Path(self.temp.name) / "项目甲"
+        project.mkdir()
+        (project / "retrace.json").write_text(
+            '{"name":"项目甲","steps":[]}', encoding="utf-8"
+        )
+        with self._post(
+            "/api/open-project", {"path": str(project)}, self.app.token
+        ) as response:
+            state = json.loads(response.read().decode("utf-8"))["state"]
+        self.assertEqual(Path(state["project"]), project.resolve())
+        restarted = DesktopApp(self.workspace)
+        try:
+            self.assertEqual(Path(restarted.state()["project"]), project.resolve())
+        finally:
+            restarted.close()
+        (project / "retrace.json").unlink()
+        restarted = DesktopApp(self.workspace)
+        try:
+            self.assertEqual(restarted.state()["project_name"], "demo")
+            self.assertEqual(restarted.state()["run_count"], 3)
+        finally:
+            restarted.close()
+
+    def test_pick_folder_endpoint_success_and_cancel(self) -> None:
+        project = Path(self.temp.name) / "选中的项目"
+        project.mkdir()
+        with (
+            mock.patch("retrace.desktop._pick_folder", return_value=project.resolve()),
+            self._post("/api/pick-folder", {}, self.app.token) as response,
+        ):
+            payload = json.loads(response.read().decode("utf-8"))
+        self.assertTrue(payload["ok"])
+        self.assertFalse(payload["cancelled"])
+        self.assertEqual(Path(payload["path"]), project.resolve())
+        with (
+            mock.patch("retrace.desktop._pick_folder", return_value=None),
+            self._post("/api/pick-folder", {}, self.app.token) as response,
+        ):
+            payload = json.loads(response.read().decode("utf-8"))
+        self.assertTrue(payload["ok"])
+        self.assertTrue(payload["cancelled"])
+        if os.name != "nt":
+            with self.assertRaises(urllib.error.HTTPError) as ctx:
+                self._post("/api/pick-folder", {}, self.app.token)
+            self.assertEqual(ctx.exception.code, 400)
+
+    def test_instance_info_round_trip(self) -> None:
+        target = _instance_info_path(self.workspace)
+        _write_json_atomic(target, {"url": "http://127.0.0.1:4567/", "pid": 1})
+        self.assertEqual(_read_instance_url(self.workspace), "http://127.0.0.1:4567/")
+        _write_json_atomic(target, {"url": "http://evil.example/"})
+        self.assertIsNone(_read_instance_url(self.workspace))
 
     def test_run_task_privacy_mode_omits_logs(self) -> None:
         with self._post(
@@ -242,6 +310,21 @@ class DesktopHubTests(unittest.TestCase):
             state = json.loads(response.read().decode("utf-8"))["state"]
         self.assertFalse(state["lan_enabled"])
         self.assertIsNone(state["lan_url"])
+
+
+class DesktopInstanceLockTests(unittest.TestCase):
+    def test_lock_is_exclusive_and_reusable(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            first = _DesktopInstanceLock(temp)
+            second = _DesktopInstanceLock(temp)
+            self.assertTrue(first.acquire())
+            try:
+                self.assertFalse(second.acquire())
+                first.release()
+                self.assertTrue(second.acquire())
+            finally:
+                second.release()
+                first.release()
 
 
 if __name__ == "__main__":

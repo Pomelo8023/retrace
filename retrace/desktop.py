@@ -16,8 +16,10 @@ import re
 import secrets
 import shutil
 import socket
+import subprocess
 import sys
 import threading
+import time
 import urllib.parse
 import webbrowser
 from http import HTTPStatus
@@ -34,6 +36,160 @@ WEB_DIR = resource_dir() / "web"
 DESKTOP_HTML = WEB_DIR / "desktop.html"
 DEMO_SOURCE = resource_dir() / "demo"
 MAX_BODY_BYTES = 1024 * 1024
+STATE_FILE = ".desktop-state.json"
+LOCK_FILE = ".desktop-instance.lock"
+INSTANCE_FILE = ".desktop-instance.json"
+RELEASES_URL = "https://github.com/Pomelo8023/retrace/releases/latest"
+_FOLDER_PICK_LOCK = threading.Lock()
+
+
+def _read_json_object(path: Path) -> dict[str, Any]:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _write_json_atomic(path: Path, payload: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temp = path.with_name(path.name + ".tmp")
+    temp.write_text(
+        json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+    )
+    os.replace(temp, path)
+
+
+def _pick_folder() -> Path | None:
+    """Open the native Windows folder picker; return None when cancelled."""
+    if os.name != "nt":
+        raise RetraceError(
+            "当前系统不支持在弹出的窗口里选择文件夹，请直接粘贴文件夹路径"
+        )
+    script = (
+        "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8\n"
+        "Add-Type -AssemblyName System.Windows.Forms\n"
+        "$dialog = New-Object System.Windows.Forms.FolderBrowserDialog\n"
+        "$dialog.Description = '选择 Retrace 项目文件夹'\n"
+        "$dialog.ShowNewFolderButton = $true\n"
+        "if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) "
+        "{ [Console]::Out.Write($dialog.SelectedPath) }"
+    )
+    creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    try:
+        with _FOLDER_PICK_LOCK:
+            completed = subprocess.run(
+                [
+                    "powershell",
+                    "-NoProfile",
+                    "-STA",
+                    "-Command",
+                    script,
+                ],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=180,
+                creationflags=creationflags,
+                check=False,
+            )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise RetraceError(f"打开文件夹选择器失败：{exc}") from exc
+    if completed.returncode != 0:
+        detail = (completed.stderr or "").strip().splitlines()
+        message = detail[-1] if detail else "系统未允许打开文件夹选择器"
+        raise RetraceError(f"打开文件夹选择器失败：{message}")
+    raw = (completed.stdout or "").strip()
+    if not raw:
+        return None
+    root = Path(raw).expanduser()
+    if not root.is_dir():
+        raise RetraceError(f"选择的文件夹不存在：{root}")
+    return root.resolve()
+
+
+class _DesktopInstanceLock:
+    """Cross-platform best-effort single-instance lock for the desktop hub."""
+
+    def __init__(self, workspace: Path | str) -> None:
+        self.path = Path(workspace).expanduser().resolve() / LOCK_FILE
+        self._handle: Any = None
+
+    def acquire(self) -> bool:
+        if self._handle is not None:
+            return True
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        handle = open(self.path, "a+b")  # noqa: SIM115 - kept open while locked
+        try:
+            if os.name == "nt":
+                import msvcrt
+
+                handle.seek(0)
+                if not handle.read(1):
+                    handle.write(b"0")
+                    handle.flush()
+                handle.seek(0)
+                try:
+                    msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+                except OSError:
+                    handle.close()
+                    return False
+            else:
+                import fcntl
+
+                try:
+                    fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except OSError:
+                    handle.close()
+                    return False
+        except BaseException:
+            handle.close()
+            raise
+        self._handle = handle
+        return True
+
+    def release(self) -> None:
+        handle, self._handle = self._handle, None
+        if handle is None:
+            return
+        try:
+            if os.name == "nt":
+                import msvcrt
+
+                handle.seek(0)
+                msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+            else:
+                import fcntl
+
+                fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+        except OSError:
+            pass
+        finally:
+            handle.close()
+
+
+def _instance_info_path(workspace: Path) -> Path:
+    return workspace / INSTANCE_FILE
+
+
+def _read_instance_url(workspace: Path) -> str | None:
+    data = _read_json_object(_instance_info_path(workspace))
+    url = data.get("url")
+    if isinstance(url, str) and url.startswith("http://127.0.0.1:"):
+        return url
+    return None
+
+
+def _existing_instance_url(workspace: Path) -> str | None:
+    for attempt in range(20):
+        url = _read_instance_url(workspace)
+        if url:
+            return url
+        if attempt < 19:
+            time.sleep(0.15)
+    return None
 
 
 def _log(message: str) -> None:
@@ -112,8 +268,11 @@ class DesktopApp:
         self.workspace.mkdir(parents=True, exist_ok=True)
         self.demo_project = self.workspace / "demo"
         self._ensure_demo()
-        self._onboarding_dismissed = self._load_onboarding_state()
-        self.current_project = self.demo_project
+        self._state_data = self._load_state()
+        self._onboarding_dismissed = bool(self._state_data.get("onboarding_dismissed"))
+        self.current_project = self._initial_project(
+            self._state_data.get("last_project")
+        )
         self.token = secrets.token_urlsafe(24)
         self.shutdown_event = threading.Event()
         self.lan_enabled = False
@@ -133,27 +292,45 @@ class DesktopApp:
         self._lan_thread: threading.Thread | None = None
         self._lan_port: int | None = None
 
-    def _onboarding_file(self) -> Path:
-        return self.workspace / ".desktop-state.json"
+    def _state_file(self) -> Path:
+        return self.workspace / STATE_FILE
 
-    def _load_onboarding_state(self) -> bool:
-        try:
-            data = json.loads(self._onboarding_file().read_text(encoding="utf-8"))
-        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
-            return False
-        return bool(isinstance(data, dict) and data.get("onboarding_dismissed"))
+    def _load_state(self) -> dict[str, Any]:
+        data = _read_json_object(self._state_file())
+        last_project = data.get("last_project")
+        return {
+            "onboarding_dismissed": bool(data.get("onboarding_dismissed")),
+            "last_project": last_project if isinstance(last_project, str) else "",
+        }
+
+    def _save_state(self) -> None:
+        _write_json_atomic(
+            self._state_file(),
+            {
+                "onboarding_dismissed": self._onboarding_dismissed,
+                "last_project": self._state_data.get("last_project", ""),
+            },
+        )
+
+    def _initial_project(self, last_project: Any) -> Path:
+        if isinstance(last_project, str) and last_project.strip():
+            candidate = Path(last_project).expanduser()
+            try:
+                candidate = candidate.resolve()
+            except OSError:
+                return self.demo_project
+            if candidate.is_dir() and (
+                (candidate / "retrace.json").is_file()
+                or (candidate / ".retrace" / "runs").is_dir()
+            ):
+                return candidate
+        return self.demo_project
 
     def dismiss_onboarding(self) -> None:
         with self._lock:
             self._onboarding_dismissed = True
-            target = self._onboarding_file()
-            temp = target.with_suffix(".json.tmp")
             try:
-                temp.write_text(
-                    json.dumps({"onboarding_dismissed": True}) + "\n",
-                    encoding="utf-8",
-                )
-                os.replace(temp, target)
+                self._save_state()
             except OSError as exc:
                 raise RetraceError(f"无法保存新手引导状态：{exc}") from exc
 
@@ -196,6 +373,12 @@ class DesktopApp:
             self._viewer.project_root = root
             if self._lan is not None:
                 self._lan.project_root = root
+            self._state_data["last_project"] = str(root)
+            try:
+                self._save_state()
+            except OSError:
+                # A read-only workspace should not block viewing an existing project.
+                pass
 
     def set_lan(self, enabled: bool) -> None:
         with self._lock:
@@ -247,6 +430,8 @@ class DesktopApp:
             return {
                 "version": RETRACE_VERSION,
                 "is_windows": os.name == "nt",
+                "can_pick_folder": os.name == "nt",
+                "releases_url": RELEASES_URL,
                 "workspace": str(self.workspace),
                 "project": str(self.current_project),
                 "project_name": self.current_project.name,
@@ -431,6 +616,13 @@ class DesktopHandler(BaseHTTPRequestHandler):
             if path == "/api/open-demo":
                 self.app.set_project(self.app.demo_project)
                 return self._send_json({"state": self.app.state()})
+            if path == "/api/pick-folder":
+                selected = _pick_folder()
+                if selected is None:
+                    return self._send_json({"ok": True, "cancelled": True})
+                return self._send_json(
+                    {"ok": True, "cancelled": False, "path": str(selected)}
+                )
             if path == "/api/open-project":
                 raw = payload.get("path")
                 if not isinstance(raw, str) or not raw.strip():
@@ -581,10 +773,32 @@ def main(argv: list[str] | None = None) -> int:
         help="start local services, verify demo state, then exit",
     )
     args = parser.parse_args(argv)
+    workspace = (
+        Path(args.workspace).expanduser() if args.workspace else default_workspace()
+    )
+    lock: _DesktopInstanceLock | None = None
+    instance_written = False
+    if not args.self_test:
+        lock = _DesktopInstanceLock(workspace)
+        if not lock.acquire():
+            existing = _existing_instance_url(workspace)
+            if existing:
+                _log(f"Retrace 桌面版已经在运行：{existing}")
+                if not args.no_open:
+                    webbrowser.open(existing)
+            else:
+                _log("Retrace 桌面版已经在运行，请查看已打开的页面。")
+            return 0
+        try:
+            _instance_info_path(workspace).unlink()
+        except OSError:
+            pass
 
     try:
-        app, server = create_desktop_app(args.workspace, args.port)
+        app, server = create_desktop_app(workspace, args.port)
     except RetraceError as exc:
+        if lock is not None:
+            lock.release()
         _show_fatal(f"Retrace 启动失败：{exc}", dialog=not args.self_test)
         return 2
 
@@ -597,22 +811,35 @@ def main(argv: list[str] | None = None) -> int:
         name="retrace-desktop-hub",
     )
     thread.start()
+    if lock is not None:
+        try:
+            _write_json_atomic(
+                _instance_info_path(workspace),
+                {"url": url, "pid": os.getpid()},
+            )
+            instance_written = True
+        except OSError:
+            pass
     try:
         if args.self_test:
             state = app.state()
+            try:
+                demo_runs = len(list_runs(app.demo_project))
+            except RetraceError:
+                demo_runs = 0
             if not state.get("viewer_url", "").startswith("http://127.0.0.1:"):
                 _show_fatal("Retrace 自检失败：本地查看器没有启动", dialog=False)
                 return 1
-            if state.get("run_count", 0) < 3:
+            if demo_runs < 3:
                 _show_fatal("Retrace 自检失败：内置示例运行没有写入", dialog=False)
                 return 1
             _log(
                 f"Retrace desktop self-test ok: v{RETRACE_VERSION}, "
-                f"{state['run_count']} demo runs, hub {url}"
+                f"{demo_runs} demo runs, hub {url}"
             )
             return 0
         _log(f"Retrace 桌面版已启动：{url}")
-        _log("关闭此窗口或按 Ctrl+C 可退出。")
+        _log("请用页面右上角「退出桌面版」结束，或按 Ctrl+C。")
         if not args.no_open:
             threading.Thread(target=webbrowser.open, args=(url,), daemon=True).start()
         try:
@@ -627,6 +854,13 @@ def main(argv: list[str] | None = None) -> int:
         server.shutdown()
         server.server_close()
         app.close()
+        if instance_written:
+            try:
+                _instance_info_path(workspace).unlink()
+            except OSError:
+                pass
+        if lock is not None:
+            lock.release()
 
 
 if __name__ == "__main__":  # pragma: no cover

@@ -118,8 +118,12 @@ body::after{
 .onboard-steps{display:flex; gap:6px 18px; flex-wrap:wrap; margin:0; padding:0; list-style:none; color:#b9d2e1; font-size:12.5px; line-height:1.7}
 .onboard-steps b{color:#67e8f9}
 .recent-card{grid-column:1/-1}
-.recent-head{display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; margin-bottom:14px}
+.recent-head{display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; margin-bottom:12px}
 .recent-head h2{margin:0}
+.recent-head .recent-summary{margin:0}
+.recent-head .btn{margin-left:auto}
+#recentMsg:empty{display:none}
+.btn:focus-visible,.recent-item:focus-visible,a:focus-visible{outline:2px solid rgba(34,211,238,.78); outline-offset:2px}
 .recent-list{display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px}
 .recent-item{display:flex; align-items:center; gap:12px; padding:13px 14px; border-radius:14px; border:1px solid rgba(255,255,255,.08); background:rgba(3,10,18,.38); color:var(--text); text-decoration:none; transition:.16s ease}
 .recent-item:hover{border-color:rgba(34,211,238,.35); background:rgba(34,211,238,.06); transform:translateY(-1px)}
@@ -142,6 +146,9 @@ body::after{
 footer{display:flex; justify-content:space-between; gap:12px; flex-wrap:wrap; color:var(--dim); font-size:12px; margin-top:26px; line-height:1.7}
 footer a{color:#8fb8c9; text-decoration:none}
 footer a:hover{text-decoration:underline}
+@media (prefers-reduced-motion: reduce){
+  *{transition:none!important; animation:none!important}
+}
 @media (max-width:860px){
   .hero{grid-template-columns:1fr}
   .grid{grid-template-columns:1fr}
@@ -250,11 +257,14 @@ footer a:hover{text-decoration:underline}
     <article class="card">
       <div class="card-top"><span class="num">03</span><span class="tag">已有项目</span></div>
       <h2>打开电脑里已有的项目</h2>
-      <p>粘贴项目文件夹路径。只要目录里有 <code>retrace.json</code> 或 <code>.retrace/runs</code>，就能直接查看里面的运行记录。</p>
+      <p>Windows 可以直接点“选择文件夹”，也可以粘贴项目文件夹路径。只要目录里有 <code>retrace.json</code> 或 <code>.retrace/runs</code>，就能直接查看里面的运行记录。</p>
       <label>项目文件夹路径
         <input id="projectPathInput" placeholder="例如 C:\Users\你\my-project" autocomplete="off" spellcheck="false">
       </label>
-      <button class="btn ghost" id="openProject" type="button">打开这个项目 ↗</button>
+      <div class="row">
+        <button class="btn primary" id="pickFolder" type="button" hidden>选择文件夹并打开…</button>
+        <button class="btn ghost" id="openProject" type="button">打开这个项目 ↗</button>
+      </div>
       <div class="form-msg" id="projectMsg" role="status" aria-live="polite"></div>
     </article>
 
@@ -280,7 +290,11 @@ footer a:hover{text-decoration:underline}
       <div class="card-top"><span class="num">05</span><span class="tag green">点一下直接打开</span></div>
       <h2>最近的运行</h2>
       <p>这里列出这个项目最近的运行。点任意一条，会直接打开对应的运行记录详情，不需要再手动找 ID。</p>
-      <div class="recent-summary" id="recentSummary" hidden></div>
+      <div class="recent-head">
+        <div class="recent-summary" id="recentSummary" hidden></div>
+        <button class="btn ghost small" id="refreshRecent" type="button" aria-label="刷新最近的运行">刷新</button>
+      </div>
+      <div class="form-msg" id="recentMsg" role="status" aria-live="polite"></div>
       <div class="recent-list" id="recentRuns" aria-live="polite">
         <div class="recent-empty">正在读取最近的运行记录…</div>
       </div>
@@ -289,7 +303,7 @@ footer a:hover{text-decoration:underline}
 
   <footer>
     <span>Retrace 桌面版 · 所有运行记录只保存在这台电脑的 <code id="workspacePath">工作目录</code> · 用完后点右上角“退出桌面版”</span>
-    <span><a href="https://github.com/Pomelo8023/retrace" target="_blank" rel="noopener">GitHub 仓库 ↗</a> · <a href="#" id="viewerFoot" target="_blank" rel="noopener">运行记录查看器 ↗</a></span>
+    <span><a href="https://github.com/Pomelo8023/retrace" target="_blank" rel="noopener">GitHub 仓库 ↗</a> · <a href="https://github.com/Pomelo8023/retrace/releases/latest" id="releaseLink" target="_blank" rel="noopener">检查新版本 ↗</a> · <a href="#" id="viewerFoot" target="_blank" rel="noopener">运行记录查看器 ↗</a></span>
   </footer>
 </div>
 
@@ -397,6 +411,15 @@ function applyState(data) {
   if (onboard) onboard.hidden = !data.show_onboarding;
   $("viewerTop").href = data.viewer_url;
   $("viewerFoot").href = data.viewer_url;
+  const release = $("releaseLink");
+  if (release && data.releases_url) release.href = data.releases_url;
+  const pick = $("pickFolder");
+  const openBtn = $("openProject");
+  if (pick) pick.hidden = !data.can_pick_folder;
+  if (openBtn) {
+    openBtn.className = data.can_pick_folder ? "btn ghost" : "btn primary";
+    openBtn.textContent = data.can_pick_folder ? "按路径打开 ↗" : "打开这个项目 ↗";
+  }
   const tag = $("lanTag");
   const url = $("lanUrl");
   const copy = $("copyLan");
@@ -424,14 +447,21 @@ function applyState(data) {
 }
 
 async function refresh() {
+  const recentMsg = $("recentMsg");
+  if (recentMsg) { recentMsg.textContent = ""; recentMsg.className = "form-msg"; }
   try {
     applyState(await api("/api/state"));
+    return true;
   } catch (error) {
-    setMsg("taskMsg", error.message, "error");
+    if (recentMsg) {
+      recentMsg.textContent = "刷新失败：" + error.message;
+      recentMsg.className = "form-msg error";
+    }
     const recent = $("recentRuns");
     if (recent && !appState.data) {
       recent.innerHTML = '<div class="recent-empty">暂时读不到最近的运行：' + escapeHTML(error.message) + '</div>';
     }
+    return false;
   }
 }
 
@@ -511,20 +541,59 @@ $("runTask").addEventListener("click", async () => {
   }
 });
 
-$("openProject").addEventListener("click", async () => {
-  const path = $("projectPathInput").value.trim();
-  if (!path) { setMsg("projectMsg", "请填写项目文件夹路径", "error"); return; }
-  const tab = preopenTab();
+async function openProjectPath(path, tab) {
+  const targetTab = tab || preopenTab();
   setMsg("projectMsg", "正在打开…");
   try {
     const data = await api("/api/open-project", { path }, "POST");
     applyState(data.state);
     setMsg("projectMsg", "已打开：" + data.state.project, "ok");
-    goToViewer(tab, data.state.viewer_url);
+    goToViewer(targetTab, data.state.viewer_url);
+  } catch (error) {
+    if (targetTab) targetTab.close();
+    setMsg("projectMsg", error.message, "error");
+  }
+}
+
+$("openProject").addEventListener("click", () => {
+  const path = $("projectPathInput").value.trim();
+  if (!path) { setMsg("projectMsg", "请填写项目文件夹路径", "error"); return; }
+  const tab = preopenTab();
+  openProjectPath(path, tab);
+});
+
+$("pickFolder").addEventListener("click", async () => {
+  const button = $("pickFolder");
+  const tab = preopenTab();
+  button.disabled = true;
+  setMsg("projectMsg", "正在打开文件夹选择器…");
+  try {
+    const picked = await api("/api/pick-folder", {}, "POST");
+    if (picked.cancelled) {
+      if (tab) tab.close();
+      setMsg("projectMsg", "");
+      return;
+    }
+    const path = picked.path || "";
+    $("projectPathInput").value = path;
+    setMsg("projectMsg", "已选择：" + path);
+    await openProjectPath(path, tab);
   } catch (error) {
     if (tab) tab.close();
     setMsg("projectMsg", error.message, "error");
+  } finally {
+    button.disabled = false;
   }
+});
+
+$("refreshRecent").addEventListener("click", async () => {
+  const button = $("refreshRecent");
+  button.disabled = true;
+  button.textContent = "刷新中…";
+  const ok = await refresh();
+  button.textContent = ok ? "已刷新 ✓" : "刷新失败";
+  setTimeout(() => { button.textContent = "刷新"; }, 1600);
+  button.disabled = false;
 });
 
 $("toggleLan").addEventListener("click", async () => {
