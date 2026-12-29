@@ -1,0 +1,26 @@
+name: sync-v093
+on:
+  push:
+    branches: [release/v0.9.3]
+permissions:
+  contents: write
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - name: Fetch source snapshot
+        run: |
+          curl -fsSL -o snapshot.zip https://aka.doubaocdn.com/s/tIVfU99YAa
+          echo "24cb9f1851c96422cda7d78ebd909995ea08730024b69c1bb684235adc79559e  snapshot.zip" | sha256sum -c -
+          unzip -o -q snapshot.zip -d .
+      - name: Commit
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "chore: sync v0.9.3 source" || echo "no changes"
+          git push origin HEAD:main
