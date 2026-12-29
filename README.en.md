@@ -88,8 +88,9 @@ A Chinese-first desktop console, responsive record viewer and mobile read-only v
 | Use case | What it does |
 | :--- | :--- |
 | **Beginner desktop app** | Double-click `Retrace.exe` for the Chinese console: bundled demo runs, a form to run multi-step tasks without a terminal, a native folder picker on Windows with last-project memory, and one-click read-only mobile access. A **Recent runs** list on the home page shows up to 50 recent runs, supports keyword search (task name / run ID / failed step), status filtering (passed / failed / running), manual refresh and one-click open, shows a compact summary (run count, pass rate, failures and top failed step), marks failed steps clearly, and lets you edit the command and retry. A second double-click reuses the running instance. |
-| **Record & trace** | `retrace run` executes steps in order and stops on first failure; records command, duration, exit code, stdout/stderr, declared inputs/outputs and SHA-256 under `.retrace/runs/<run-id>/`. |
+| **Record & trace** | `retrace run` executes steps in order and stops on first failure; records command, duration, exit code, stdout/stderr, declared inputs/outputs and SHA-256 under `.retrace/runs/<run-id>/`. For a quick one-off command without a manifest, use `retrace record -- <command>` (`--name` / `--label` / `--redact` / `--no-logs` / `--dry-run`). |
 | **Compare & rerun** | The viewer has an in-page **Compare** dialog for side-by-side run comparison, with a **导出对比报告** button that downloads an offline comparison report; the desktop **Recent runs** card also offers one-click **导出报告** per run and **加入对比** on two runs to download an offline comparison report; `retrace report A --compare B` generates the same report from the CLI and opens with the diff dialog already displayed; `retrace diff` compares two runs semantically; `retrace rerun --from` resumes from a chosen step; `retrace export` zips a run and `retrace import` safely imports a shared run zip (the desktop Recent runs card also has **导入运行包…**). |
+| **Integrity verification** | `retrace verify [run-id] [--json]` recomputes declared input/output SHA-256 hashes and sizes and checks log files still exist; exits 0 when everything matches, or lists changed/missing/unsafe paths and exits 1. |
 | **Sharing & secret audit** | `retrace import` validates archive structure and rejects traversal, absolute paths, symlinks, encrypted or duplicate entries and oversized archives; existing run ids require explicit `--replace`. `retrace scan` scans existing records for likely secrets (prints only files, match counts and rule names — never secret values), and `--fix` redacts in place; terminal `retrace export` warns before exporting when possible secrets are found; `retrace report` writes a single-file offline report. |
 | **Labels & branches** | `retrace run --label KEY=VALUE` tags runs; `retrace branch <run-id> --reason "..."` forks a new run with inherited labels plus `parent_run_id` / `branch_reason`; `retrace list/search --label` filters; `diff` reports `label_changes`. |
 | **Log redaction & privacy mode** | Common secret shapes (GitHub/AWS/Slack/OpenAI-style tokens, `Bearer`, URL credentials and `password=` / `token=` / `secret=` assignments) are replaced with `[REDACTED]`; in normal mode, complete lines/chunks are redacted before being written to disk while the command runs, followed by a full post-step scan as a safety net; add custom regexes via `--redact` or manifest `"redact"`. For stricter privacy, use `retrace run --no-logs`, manifest `"record_logs": false`, or the desktop **Privacy mode** checkbox: stdout/stderr are not saved, while command, exit code, timing, input/output hashes and comparisons remain. Viewer, offline report and MCP clearly state that logs were omitted. |
@@ -231,6 +232,13 @@ retrace completion powershell | Out-File -Append $PROFILE
 ```
 
 `watch` ignores `.git/`, `.retrace/`, `.venv/`, `node_modules/`, `build/`, `dist/` and similar folders; declared `inputs` that do not exist yet are tracked too and trigger a rerun once created. Transient errors such as a half-saved invalid manifest are printed while the watcher keeps running. `--max-runs N` is handy for scripted runs, Ctrl+C exits.
+
+One-shot command without a manifest:
+
+```bash
+retrace record --project . -- echo "hello retrace"
+retrace verify --project .
+```
 
 Minimal `retrace.json`:
 

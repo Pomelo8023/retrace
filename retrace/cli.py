@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import argparse
 import json
+import shlex
 import sys
+import tempfile
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
@@ -35,6 +37,7 @@ from .report import render_report
 from .search import search_runs
 from .stats import compute_stats
 from .ui_server import serve_ui
+from .verify import verify_runs
 from .watch import watch_manifest, watched_files
 
 
@@ -251,6 +254,108 @@ def cmd_init(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_record(args: argparse.Namespace) -> int:
+    """Run one shell command directly and record it without a manifest file."""
+    try:
+        project_root = _project_dir(args.project)
+        labels = _parse_label_args(args.labels)
+    except RetraceError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    parts = list(args.command or [])
+    if parts and parts[0] == "--":
+        parts = parts[1:]
+    if not parts:
+        print(
+            "error: provide a command after --, for example: retrace record -- echo hello",
+            file=sys.stderr,
+        )
+        return 2
+    command_text = (
+        subprocess_list2cmdline(parts) if sys.platform == "win32" else shlex.join(parts)
+    )
+    name = (args.name or "命令记录").strip()
+    if not name:
+        name = "命令记录"
+    if len(name) > 60:
+        print("error: --name must be at most 60 characters", file=sys.stderr)
+        return 2
+    manifest_data: dict[str, Any] = {
+        "name": name,
+        "steps": [{"id": "command", "run": command_text}],
+    }
+    if args.no_logs:
+        manifest_data["record_logs"] = False
+    if args.dry_run:
+        print(
+            f"Plan: {name} (1 step) — dry run, no command executed and no run record written."
+        )
+        print(f"Project: {project_root}")
+        print(f"  [1/1] command: {command_text}")
+        return 0
+    try:
+        with tempfile.TemporaryDirectory(prefix="retrace-record-") as temp_dir:
+            manifest_path = Path(temp_dir) / "retrace.json"
+            manifest_path.write_text(
+                json.dumps(manifest_data, ensure_ascii=False, indent=2) + "\n",
+                encoding="utf-8",
+            )
+            run = run_manifest(
+                manifest_path,
+                project_root=project_root,
+                labels=labels,
+                redact_patterns=args.redact or None,
+                record_logs=False if args.no_logs else None,
+            )
+    except RetraceError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    print_run_summary(run)
+    print(f"Run directory: {run_directory(project_root, run)}")
+    return 0 if run["status"] == "passed" else 1
+
+
+def subprocess_list2cmdline(parts: list[str]) -> str:
+    import subprocess
+
+    return subprocess.list2cmdline(parts)
+
+
+def cmd_verify(args: argparse.Namespace) -> int:
+    try:
+        project_root = _project_dir(args.project)
+        results = verify_runs(project_root, args.run_id)
+    except RetraceError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    if args.json:
+        payload: Any = results[0] if args.run_id else results
+        print(json.dumps(payload, ensure_ascii=False, indent=2))
+        return 0 if all(item.get("ok") for item in results) else 1
+    if not results:
+        print("No runs to verify.")
+        return 0
+    all_ok = True
+    for result in results:
+        run_id = result.get("run_id", "-")
+        if result.get("ok"):
+            print(
+                f"OK {run_id}: {result.get('files_checked', 0)} file(s), "
+                f"{result.get('logs_checked', 0)} log(s) verified"
+            )
+            continue
+        all_ok = False
+        issues = result.get("issues") or []
+        print(f"FAILED {run_id}: {len(issues)} issue(s)")
+        for issue in issues:
+            reason = issue.get("reason", "issue")
+            path = issue.get("path", "-")
+            step = issue.get("step")
+            prefix = f"[{step}] " if step else ""
+            print(f"  - {prefix}{reason}: {path}")
+    return 0 if all_ok else 1
+
+
 def cmd_run(args: argparse.Namespace) -> int:
     manifest_path = Path(args.manifest)
     if args.dry_run:
@@ -442,10 +547,18 @@ def cmd_prune(args: argparse.Namespace) -> int:
 
 
 def cmd_mcp(args: argparse.Namespace) -> int:
-    from .mcp import serve
+    from .mcp import install_mcp_config, serve
 
     try:
         project_root = _project_dir(args.project)
+        if args.install:
+            path = install_mcp_config(project_root, force=args.force)
+            print(f"已写入 MCP 配置：{path}")
+            print(
+                "支持项目级 .mcp.json 的 MCP 客户端（如 Claude Code）重启后即可读取这个项目的运行记录；"
+                "Cursor / Codex 等可复制 mcpServers.retrace 配置使用。"
+            )
+            return 0
     except RetraceError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
@@ -834,6 +947,42 @@ def build_parser() -> argparse.ArgumentParser:
     )
     run_parser.set_defaults(func=cmd_run)
 
+    record_parser = sub.add_parser(
+        "record", help="record one shell command without writing a manifest"
+    )
+    record_parser.add_argument("--project", default=".", help="project directory")
+    record_parser.add_argument("--name", help="task name (default: 命令记录)")
+    record_parser.add_argument(
+        "--label",
+        "--tag",
+        dest="labels",
+        action="append",
+        default=[],
+        metavar="KEY=VALUE",
+        help="attach a label/tag to this run (repeatable)",
+    )
+    record_parser.add_argument(
+        "--redact",
+        action="append",
+        default=[],
+        metavar="REGEX",
+        help="extra regex to redact from commands and logs (repeatable)",
+    )
+    record_parser.add_argument(
+        "--no-logs", action="store_true", help="privacy mode: do not save stdout/stderr"
+    )
+    record_parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="print the command without executing it",
+    )
+    record_parser.add_argument(
+        "command",
+        nargs=argparse.REMAINDER,
+        help="command to run (use -- before it, e.g. retrace record -- echo hello)",
+    )
+    record_parser.set_defaults(func=cmd_record)
+
     list_parser = sub.add_parser("list", help="list recorded runs")
     list_parser.add_argument("--project", default=".", help="project directory")
     list_parser.add_argument(
@@ -919,6 +1068,16 @@ def build_parser() -> argparse.ArgumentParser:
         "mcp", help="serve read-only tools to AI coding agents over MCP stdio"
     )
     mcp_parser.add_argument("--project", default=".", help="default project directory")
+    mcp_parser.add_argument(
+        "--install",
+        action="store_true",
+        help="write/merge a project-level .mcp.json for MCP clients and exit",
+    )
+    mcp_parser.add_argument(
+        "--force",
+        action="store_true",
+        help="with --install, update the retrace entry in an existing .mcp.json",
+    )
     mcp_parser.set_defaults(func=cmd_mcp)
 
     show_parser = sub.add_parser("show", help="show one recorded run")
@@ -946,6 +1105,14 @@ def build_parser() -> argparse.ArgumentParser:
         help="overwrite an existing run with the same id",
     )
     import_parser.set_defaults(func=cmd_import)
+
+    verify_parser = sub.add_parser(
+        "verify", help="verify recorded input/output hashes and log files"
+    )
+    verify_parser.add_argument("run_id", nargs="?")
+    verify_parser.add_argument("--project", default=".", help="project directory")
+    verify_parser.add_argument("--json", action="store_true", help="print JSON")
+    verify_parser.set_defaults(func=cmd_verify)
 
     scan_parser = sub.add_parser("scan", help="scan recorded runs for possible secrets")
     scan_parser.add_argument("run_id", nargs="?", help="scan only this run id")

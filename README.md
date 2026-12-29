@@ -131,14 +131,15 @@
 | 场景 | 核心能力 |
 | :--- | :--- |
 | **小白桌面版** | 双击 `Retrace.exe` 打开中文控制台；内置 3 次示例运行；不用命令行就能填写多步骤任务并运行；Windows 可直接用文件夹选择器打开已有项目，并自动记住上次项目；可一键开启手机只读访问；首页 **最近的运行** 最多列出最近 50 条，支持按任务名 / 运行 ID / 失败步骤搜索、按通过 / 失败 / 运行中筛选、手动刷新、点一下直接打开，并汇总运行数、通过率、失败次数与最常失败步骤；失败步骤会明确标出，改命令即可重试；重复双击不会启动多个实例。 |
-| **记录与追溯** | `retrace run` 按顺序执行步骤，失败即停；记录命令、耗时、退出码、stdout/stderr、声明的输入输出与 SHA-256，状态保存在 `.retrace/runs/<run-id>/`。 |
+| **记录与追溯** | `retrace run` 按顺序执行步骤，失败即停；记录命令、耗时、退出码、stdout/stderr、声明的输入输出与 SHA-256，状态保存在 `.retrace/runs/<run-id>/`。不想写 manifest 时可直接用 `retrace record -- <命令>`（支持 `--name` / `--label` / `--redact` / `--no-logs` / `--dry-run`）记录一条命令。 |
 | **对比与重跑** | 查看器内点击 **对比** 直接打开双运行对比页（标签变化、步骤增减、命令与日志摘要差异）；`retrace diff` 语义比较两次运行；`retrace rerun --from` 从指定步骤继续重跑，并记录重跑来源；`retrace export` 把整次运行打包成 zip，`retrace import` 安全导入运行包（桌面首页“最近的运行”卡片也支持“导入运行包…”直接选择 zip）。 |
+| **运行完整性校验** | `retrace verify [run-id] [--json]` 重新计算运行记录中声明的输入/输出文件 SHA-256 与大小，并检查日志文件是否仍在；全部一致返回 0，文件被改动、缺失或路径异常时列出问题并返回 1。 |
 | **分享与安全复核** | `retrace import` 校验运行包结构并拒绝路径穿越、绝对路径、符号链接、加密条目、重复路径和超大包；同名运行默认不覆盖，需显式 `--replace`。`retrace scan` 扫描已有运行记录里的疑似密钥（只显示文件、命中数量和规则名称，不打印密钥原文），`--fix` 可就地脱敏；终端 `retrace export` 发现疑似密钥时会在导出前提醒；`retrace report` 生成单文件离线报告。 |
 | **标签与分支** | `retrace run --label KEY=VALUE`（或 `--tag`）给运行打标签；`retrace branch <run-id> --reason "..."` 从任意运行派生一次新运行并继承标签，记录 `parent_run_id` 与 `branch_reason`；`retrace list/search --label` 按标签过滤；`diff` 单独列出标签变化。 |
 | **日志脱敏与隐私模式** | 默认对 GitHub / AWS / Slack / OpenAI 风格令牌、`Bearer`、URL 账号密码与 `password=/token=/secret=` 等赋值自动替换为 `[REDACTED]`；普通模式下命令运行期间按完整行/块流式脱敏后再写盘，步骤结束后再做一次完整扫描兜底；可用 `--redact <正则>` 或 manifest 的 `"redact"` 增加规则。更严格时使用 `retrace run --no-logs`、manifest `"record_logs": false` 或桌面版“隐私模式”复选框：不保存 stdout/stderr，仍保留命令、退出码、耗时、输入输出哈希与对比能力；查看器、离线报告和 MCP 会明确提示日志未保存。 |
 | **自动重跑与补全** | `retrace watch retrace.json` 轮询监听 manifest、步骤 `inputs` 与 `--path` 文件，变化后自动重跑；`retrace completion bash\|zsh\|fish\|powershell` 输出对应 shell 的补全脚本。 |
 | **搜索与整理** | `retrace search` 在运行 ID、命令、stdout、stderr 里全文搜索（可按状态 / 时间过滤、输出 JSON）；`retrace list --status/--limit/--json` 快速筛选；`retrace stats` 汇总成功率、失败步骤、耗时和磁盘占用（`--json` 供脚本读取）；`retrace prune --keep N` 清理旧运行（默认先确认，脚本可加 `--yes`，`--dry-run` 只预览）；`retrace run --dry-run` 只打印执行计划，不运行任何命令。 |
-| **AI Agent 只读接口** | `retrace mcp --project .` 通过标准输入输出提供 MCP 工具：列出运行、读取详情、读取步骤日志（分页 / 末尾模式）、对比两次运行、搜索日志；只读、不会执行命令，可直接配置到 Claude Code / Cursor / Codex 等支持 MCP 的客户端。 |
+| **AI Agent 只读接口** | `retrace mcp --project .` 通过标准输入输出提供 MCP 工具：列出运行、读取详情、读取步骤日志（分页 / 末尾模式）、对比两次运行、搜索日志；只读、不会执行命令，可直接配置到 Claude Code / Cursor / Codex 等支持 MCP 的客户端。`retrace mcp --project . --install` 会写入/合并项目级 `.mcp.json`（已有文件需 `--force`），一键接入支持项目级配置的客户端；仓库根目录还提供 `action.yml`，可在 GitHub Actions 中运行任务并自动上传离线报告与运行包。 |
 | **本地中文查看器** | 深色玻璃拟态、中文界面：运行关键词搜索、状态与标签筛选、摘要卡、步骤时间线、日志/哈希/原始记录；日志支持搜索高亮、复制、自动换行切换，超过 2 MiB 时可在 **开头 / 末尾** 两个 2 MiB 窗口间切换；ZIP 导出、5 秒静默刷新与键盘快捷键。 |
 | **离线 HTML 报告与对比** | `retrace report <run-id>` 生成单文件中文 HTML，内嵌运行记录与 stdout/stderr 日志（超长日志同样内嵌开头/末尾窗口并支持切换）；`retrace report <run-a> --compare <run-b>` 生成离线双运行对比报告，打开即自动显示对比弹窗，也可关闭弹窗后在左侧切换查看两次运行的完整记录；在线查看器的对比弹窗新增「导出对比报告」按钮，一键下载同样格式的 HTML。桌面版「最近的运行」也支持每条记录一键「导出报告」，或点两次「加入对比」后导出离线对比报告，全程不用命令行。无需服务端或网络，双击即可打开，适合贴 Issue 或发给同事。 |
 | **本地优先与零依赖** | 运行时只用 Python 标准库，不引入第三方依赖；数据只写入项目里的 `.retrace/`，不会上传到任何服务；`init` / `run` 会自动写入 `.retrace/.gitignore`，避免把可能含敏感日志的运行记录误提交进 Git。 |
@@ -260,6 +261,26 @@ retrace completion powershell | Out-File -Append $PROFILE
 ```
 
 Windows 桌面版用户请使用控制台版 `retrace-cli.exe` 作为 `command`（例如 `C:\\path\\retrace-cli.exe`），不要用无控制台的 `Retrace.exe`，因为 MCP 需要标准输入输出。若使用源码运行，也可以填 `python3 -m retrace` 并把 `mcp`、`--project`、路径依次放进 `args`。
+
+不想写 manifest，直接记录一条命令：
+
+```bash
+retrace record --project . -- echo "hello retrace"
+retrace verify --project .
+```
+
+`retrace mcp --project . --install` 会写入项目级 `.mcp.json`（已存在时加 `--force` 合并更新 `retrace` 条目，不会删除其他 MCP 服务器）。
+
+在 GitHub Actions 中自动留证，可参考仓库根目录的 `action.yml`：
+
+```yaml
+- uses: actions/checkout@v4
+- uses: Pomelo8023/retrace@main
+  with:
+    manifest: retrace.json
+```
+
+任务失败时仍会保留并上传 `retrace-report.html`、`retrace-run.zip` 与运行日志，便于定位现场。
 
 最小 `retrace.json`：
 

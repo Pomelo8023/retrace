@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 COMMANDS = (
-    "init run list search stats doctor prune mcp branch watch show export import scan "
-    "ui desktop diff rerun report completion"
+    "init run record list search stats doctor prune mcp branch watch show export import "
+    "verify scan ui desktop diff rerun report completion"
 )
 
 SHELLS = ("bash", "zsh", "fish", "powershell")
@@ -13,6 +13,15 @@ SHELLS = ("bash", "zsh", "fish", "powershell")
 COMMAND_OPTIONS: dict[str, tuple[str, ...]] = {
     "init": (),
     "run": ("--dry-run", "--label", "--tag", "--redact", "--no-logs"),
+    "record": (
+        "--project",
+        "--name",
+        "--label",
+        "--tag",
+        "--redact",
+        "--no-logs",
+        "--dry-run",
+    ),
     "list": ("--project", "--status", "--limit", "--label", "--json"),
     "search": (
         "--project",
@@ -26,10 +35,11 @@ COMMAND_OPTIONS: dict[str, tuple[str, ...]] = {
     "stats": ("--project", "--json"),
     "doctor": ("--project", "--port", "--json", "--fix"),
     "prune": ("--project", "--keep", "--dry-run", "--json", "--yes"),
-    "mcp": ("--project",),
+    "mcp": ("--project", "--install", "--force"),
     "show": ("--project", "--json"),
     "export": ("--project", "-o", "--output"),
     "import": ("--project", "--replace"),
+    "verify": ("--project", "--json"),
     "scan": ("--project", "--fix", "--json"),
     "ui": ("--project", "--host", "--port", "--no-open", "--verbose"),
     "desktop": ("--workspace", "--port", "--no-open", "--self-test"),
@@ -52,17 +62,19 @@ COMMAND_OPTIONS: dict[str, tuple[str, ...]] = {
 ZSH_DESCRIPTIONS = {
     "init": "create a starter retrace.json",
     "run": "run a manifest and record a trace",
+    "record": "record one shell command without writing a manifest",
     "list": "list recorded runs",
     "search": "search runs, commands and logs",
     "stats": "show aggregate run statistics",
     "doctor": "check project, manifest and viewer port",
     "prune": "remove old recorded runs",
-    "mcp": "serve read-only MCP tools over stdio",
+    "mcp": "serve read-only MCP tools over stdio (or write .mcp.json)",
     "branch": "start a new attempt based on a recorded run",
     "watch": "rerun when watched files change",
     "show": "show one recorded run",
     "export": "zip one run directory",
     "import": "import a run zip exported by retrace export",
+    "verify": "verify recorded input/output hashes and log files",
     "scan": "scan recorded runs for possible secrets",
     "ui": "start the read-only trace viewer",
     "desktop": "open the Chinese desktop console",
@@ -103,6 +115,9 @@ ZSH_OPTION_SPECS = {
     "--max-runs": "--max-runs[exit after N runs]:number:",
     "--replace": "--replace[overwrite an existing run with the same id]",
     "--compare": "--compare[second run id for offline comparison]:run id:",
+    "--name": "--name[task name for record]:name:",
+    "--install": "--install[write project-level .mcp.json and exit]",
+    "--force": "--force[update existing .mcp.json or overwrite]",
 }
 
 FISH_OPTION_SPECS = {
@@ -136,6 +151,9 @@ FISH_OPTION_SPECS = {
     "--max-runs": "-d 'Exit after N runs' -r",
     "--replace": "-d 'Overwrite an existing run with the same id'",
     "--compare": "-d 'Second run id for offline comparison' -r",
+    "--name": "-d 'Task name for record' -r",
+    "--install": "-d 'Write project-level .mcp.json and exit'",
+    "--force": "-d 'Update existing .mcp.json or overwrite'",
 }
 
 

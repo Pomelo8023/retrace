@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
 from pathlib import Path
 from typing import Any, TextIO
@@ -428,6 +429,54 @@ def handle_message(message: Any, default_project: Path) -> dict[str, Any] | None
         return _error(message_id, -32601, f"Method not found: {method}")
     except Exception as exc:  # noqa: BLE001  # pragma: no cover - server boundary
         return _error(message_id, -32603, f"Internal error: {exc}")
+
+
+def build_mcp_server_config(default_project: Path) -> dict[str, object]:
+    """Return a project-local MCP client config entry for Retrace."""
+    root = Path(default_project).expanduser().resolve()
+    if getattr(sys, "frozen", False):
+        command = str(Path(sys.executable).resolve())
+        args = ["mcp", "--project", str(root)]
+    else:
+        command = sys.executable
+        args = ["-m", "retrace", "mcp", "--project", str(root)]
+    return {"command": command, "args": args}
+
+
+def install_mcp_config(default_project: Path, *, force: bool = False) -> Path:
+    """Write/merge the project-level .mcp.json without touching other entries."""
+    root = Path(default_project).expanduser().resolve()
+    config_path = root / ".mcp.json"
+    payload: dict[str, Any] = {}
+    if config_path.exists():
+        if not force:
+            raise RetraceError(
+                "project already has .mcp.json; pass --force to update the retrace entry"
+            )
+        try:
+            existing = json.loads(config_path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise RetraceError(f"existing .mcp.json is not valid JSON: {exc}") from exc
+        if not isinstance(existing, dict):
+            raise RetraceError("existing .mcp.json must contain a JSON object")
+        payload = existing
+    servers = payload.get("mcpServers")
+    if servers is None:
+        servers = {}
+    if not isinstance(servers, dict):
+        raise RetraceError("existing .mcp.json has a non-object mcpServers field")
+    servers["retrace"] = build_mcp_server_config(root)
+    payload["mcpServers"] = servers
+    try:
+        temp = config_path.with_name(".mcp.json.tmp")
+        temp.write_text(
+            json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
+            encoding="utf-8",
+        )
+        os.replace(temp, config_path)
+    except OSError as exc:
+        raise RetraceError(f"cannot write {config_path}: {exc}") from exc
+    return config_path
 
 
 def serve(

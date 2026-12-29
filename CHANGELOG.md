@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.10.0
+
+小白与 AI 工作流闭环版本：
+
+- **记录任意命令**：新增 `retrace record --project . -- <命令>`，无需先写 `retrace.json` 即可记录一条 shell 命令；支持 `--name`、`--label/--tag`、`--redact`、`--no-logs`（隐私模式）与 `--dry-run`；内部复用 `run_manifest`，因此日志脱敏、标签、退出码、耗时与哈希记录保持一致。
+- **MCP 一键接入**：新增 `retrace mcp --project . --install [--force]`，自动生成或合并项目级 `.mcp.json` 中的 `mcpServers.retrace`（绝对项目路径；冻结的 `retrace-cli.exe` 使用自身可执行文件作为 command，源码运行使用当前 Python 解释器）；已有配置需 `--force` 才会更新，合并时保留其他 MCP 服务器。
+- **运行完整性校验**：新增 `retrace/verify.py` 与 `retrace verify [run-id] [--json]`；重新计算声明的输入/输出文件 SHA-256 与大小，检查 stdout/stderr 日志文件是否仍在且路径未越界；全部一致返回 0，发现问题列出步骤、类型、原因并返回 1。
+- **GitHub Actions 留证模板**：仓库根目录新增 `action.yml`，在 CI 中运行 manifest，失败时仍上传离线 HTML 报告、运行 zip 和运行日志；README / README.en 增加使用说明。
+- **补全与测试**：shell 补全表加入 `record`、`verify` 与 `mcp --install/--force`；新增 `tests/test_v010_features.py` 覆盖单命令记录、dry-run、空命令校验、篡改/缺失输出检测、无运行项目、MCP 配置首次写入/已有配置拒绝/`--force` 合并；全套测试、Ruff 与桌面自检通过。
+
 ## 0.9.3
 
 桌面首页运行列表查找与筛选：
