@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import threading
@@ -314,16 +315,39 @@ class DesktopHubTests(unittest.TestCase):
 
 class DesktopInstanceLockTests(unittest.TestCase):
     def test_lock_is_exclusive_and_reusable(self) -> None:
+        script = (
+            "import sys\n"
+            "from retrace.desktop import _DesktopInstanceLock\n"
+            "lock = _DesktopInstanceLock(sys.argv[1])\n"
+            "print('locked' if lock.acquire() else 'busy')\n"
+        )
+        env = os.environ.copy()
+        root = str(Path(__file__).resolve().parents[1])
+        existing = env.get("PYTHONPATH")
+        env["PYTHONPATH"] = root + (os.pathsep + existing if existing else "")
+
+        def try_lock(workspace: str) -> subprocess.CompletedProcess[str]:
+            return subprocess.run(
+                [sys.executable, "-c", script, workspace],
+                capture_output=True,
+                text=True,
+                timeout=20,
+                env=env,
+                check=False,
+            )
+
         with tempfile.TemporaryDirectory() as temp:
             first = _DesktopInstanceLock(temp)
-            second = _DesktopInstanceLock(temp)
             self.assertTrue(first.acquire())
             try:
-                self.assertFalse(second.acquire())
+                busy = try_lock(temp)
+                self.assertEqual(busy.returncode, 0, busy.stderr)
+                self.assertEqual(busy.stdout.strip(), "busy")
                 first.release()
-                self.assertTrue(second.acquire())
+                free = try_lock(temp)
+                self.assertEqual(free.returncode, 0, free.stderr)
+                self.assertEqual(free.stdout.strip(), "locked")
             finally:
-                second.release()
                 first.release()
 
 
