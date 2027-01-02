@@ -15,12 +15,12 @@
 -    <img src="https://img.shields.io/github/v/release/Pomelo8023/retrace?style=flat-square&color=22c55e&label=Latest%20Release" alt="Latest Release">
 -  </a>
 -  <a href="https://github.com/Pomelo8023/retrace/releases">
--    <img src="https://img.shields.io/github/downloads/Pomelo8023/retrace/total?style=flat-square&color=3b82f6&label=Total%20Downloads" alt="Total Downloads">
+-    <img src="https://img.shields.io/github/downloads/Pomelo8023/retrace/total?style=flat-square&color=3b82f6&label=Downloads" alt="Total Downloads">
 +  <a href="https://github.com/Pomelo8023/retrace/releases/latest/download/Retrace.exe">
 +    <img src="https://img.shields.io/badge/Windows%20portable-Download%20Retrace.exe-22c55e?style=for-the-badge&logo=windows&logoColor=white" alt="Download Retrace.exe for Windows">
    </a>
 -  <a href="https://github.com/Pomelo8023/retrace/stargazers">
--    <img src="https://img.shields.io/github/stars/Pomelo8023/retrace?style=flat-square&color=f59e0b&label=GitHub%20Stars" alt="GitHub Stars">
+-    <img src="https://img.shields.io/github/stars/Pomelo8023/retrace?style=flat-square&color=f59e0b&label=Stars" alt="GitHub Stars">
 +  <a href="#windows-desktop-quick-start">
 +    <img src="https://img.shields.io/badge/Quick%20start-4%20steps-3b82f6?style=for-the-badge" alt="Windows quick start">
    </a>
