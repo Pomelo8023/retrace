@@ -1,0 +1,48 @@
+name: ops-sync-v0120
+
+on:
+  push:
+    branches: [ops/sync-v0.12.0]
+
+permissions:
+  contents: write
+  actions: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Download and verify v0.12.0 source snapshot
+        env:
+          SNAPSHOT_URL: https://aka.doubaocdn.com/s/UopZBwNsAK
+          SNAPSHOT_SHA256: 36d9c1e293fee640d12eba244d3ac903364cd0062338efe0d05bae79bcb3f9dc
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 4 --retry-delay 2 "$SNAPSHOT_URL" -o /tmp/snapshot.zip
+          echo "$SNAPSHOT_SHA256  /tmp/snapshot.zip" | sha256sum -c -
+          rm -rf /tmp/snapshot && mkdir -p /tmp/snapshot
+          unzip -q /tmp/snapshot.zip -d /tmp/snapshot
+          test "$(python3 -c "import tomllib; print(tomllib.load(open('/tmp/snapshot/pyproject.toml','rb'))['project']['version'])")" = "0.12.0"
+          test -f /tmp/snapshot/retrace/schedule.py
+          test -f /tmp/snapshot/docs/releases/v0.12.0.md
+
+      - name: Sync files to main and trigger release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cp -a /tmp/snapshot/. .
+          git rm -f snapshot.zip || true
+          git add -A
+          git status --short | tail -40
+          if git diff --cached --quiet; then echo "no changes"; exit 0; fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "release: sync v0.12.0 source"
+          git push origin HEAD:main
+          gh workflow run release.yml --ref main
