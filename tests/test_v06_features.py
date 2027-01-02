@@ -416,6 +416,43 @@ class RetraceV06Tests(unittest.TestCase):
         self.assertEqual(len(result), 1)
         self.assertIn(str(missing.resolve()), events[0][1])
 
+    def test_watch_survives_manifest_becoming_invalid_after_run(self) -> None:
+        manifest = self.write_manifest(
+            {
+                "name": "watch-broken",
+                "steps": [
+                    {
+                        "id": "s",
+                        "run": py_command("print('ok')"),
+                        "inputs": ["input.txt"],
+                    }
+                ],
+            }
+        )
+        input_file = self.root / "input.txt"
+        input_file.write_text("initial", encoding="utf-8")
+
+        def corrupting_run(_path):
+            manifest.write_text("{ broken", encoding="utf-8")
+            return {"run_id": "fake", "status": "passed"}
+
+        errors = []
+        events = []
+        with mock.patch("retrace.watch.run_manifest", side_effect=corrupting_run):
+            result = watch_manifest(
+                manifest,
+                interval=0.05,
+                run_immediately=True,
+                max_polls=1,
+                sleep_fn=lambda _seconds: None,
+                on_run=lambda run, changed: events.append((run, changed)),
+                on_error=errors.append,
+            )
+        self.assertEqual(len(result), 1)
+        self.assertEqual(len(events), 1)
+        self.assertTrue(errors)
+        self.assertTrue(any("JSON" in message for message in errors))
+
     def test_shell_completion_scripts_are_valid_and_command_specific(self) -> None:
         scripts = {}
         for shell in ("bash", "zsh", "fish", "powershell"):

@@ -1,5 +1,6 @@
 import io
 import json
+import os
 import shlex
 import sys
 import tempfile
@@ -19,6 +20,7 @@ from retrace.core import (
     list_runs,
     prune_runs,
     run_manifest,
+    write_json,
 )
 from retrace.mcp import handle_message, serve
 from retrace.search import parse_since, search_runs
@@ -146,6 +148,10 @@ class RetraceProductFeatureTests(unittest.TestCase):
             search_runs(self.root, "")
         with self.assertRaises(RetraceError):
             parse_since("not-a-date")
+        with self.assertRaises(RetraceError):
+            parse_since("9" * 40 + "d")
+        with self.assertRaises(RetraceError):
+            parse_since("9" * 5000 + "h")
 
     def test_prune_keeps_newest_runs_and_supports_dry_run(self) -> None:
         manifest = self.passing_manifest()
@@ -452,3 +458,76 @@ class RetraceProductFeatureTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RetraceStateHardeningTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+
+    def tearDown(self) -> None:
+        self.tmp.cleanup()
+
+    def _manifest(self, project: Path) -> Path:
+        manifest = project / "retrace.json"
+        manifest.write_text(
+            json.dumps(
+                {
+                    "name": "hardening",
+                    "steps": [{"id": "say", "run": py_command("print('ok')")}],
+                }
+            ),
+            encoding="utf-8",
+        )
+        return manifest
+
+    def test_symlinked_state_directories_are_rejected(self) -> None:
+        project = self.root / "project"
+        project.mkdir()
+        manifest = self._manifest(project)
+        outside = self.root / "outside"
+        outside.mkdir()
+        os.symlink(outside, project / ".retrace", target_is_directory=True)
+        with self.assertRaises(RetraceError):
+            run_manifest(manifest)
+        with self.assertRaises(RetraceError):
+            prune_runs(project, keep=1)
+        self.assertEqual(list(outside.iterdir()), [])
+
+        (project / ".retrace").unlink()
+        state = project / ".retrace"
+        state.mkdir()
+        os.symlink(outside, state / "runs", target_is_directory=True)
+        with self.assertRaises(RetraceError):
+            run_manifest(manifest)
+        with self.assertRaises(RetraceError):
+            prune_runs(project, keep=1)
+        self.assertEqual(list(outside.iterdir()), [])
+
+    def test_init_project_refuses_symlink_manifest_and_state(self) -> None:
+        project = self.root / "new-project"
+        project.mkdir()
+        target = self.root / "target.json"
+        target.write_text("keep me", encoding="utf-8")
+        os.symlink(target, project / "retrace.json")
+        with self.assertRaises(RetraceError):
+            init_project(project)
+        self.assertEqual(target.read_text(encoding="utf-8"), "keep me")
+
+        (project / "retrace.json").unlink()
+        outside = self.root / "outside"
+        outside.mkdir()
+        os.symlink(outside, project / ".retrace", target_is_directory=True)
+        with self.assertRaises(RetraceError):
+            init_project(project)
+        self.assertEqual(list(outside.iterdir()), [])
+
+    def test_write_json_refuses_symlink_temp_file(self) -> None:
+        victim = self.root / "victim.txt"
+        victim.write_text("safe", encoding="utf-8")
+        tmp = self.root / "data.json.tmp"
+        os.symlink(victim, tmp)
+        with self.assertRaises(RetraceError):
+            write_json(self.root / "data.json", {"a": 1})
+        self.assertEqual(victim.read_text(encoding="utf-8"), "safe")
+        self.assertFalse((self.root / "data.json").exists())

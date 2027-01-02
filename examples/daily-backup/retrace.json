@@ -1,0 +1,16 @@
+{
+  "name": "daily-doc-backup",
+  "env_allowlist": ["USERPROFILE"],
+  "steps": [
+    {
+      "id": "backup",
+      "run": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts\\daily-backup.ps1",
+      "outputs": ["backup-report.txt"]
+    },
+    {
+      "id": "show-report",
+      "run": "type backup-report.txt",
+      "inputs": ["backup-report.txt"]
+    }
+  ]
+}

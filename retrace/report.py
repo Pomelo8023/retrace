@@ -122,9 +122,9 @@ def render_report(
         template = INDEX_PATH.read_text(encoding="utf-8")
     except OSError as exc:
         raise RetraceError(f"cannot read UI template: {INDEX_PATH} ({exc})") from exc
-    marker = "<script>\n    const STATIC_DATA"
+    marker = "<!-- RETRACE_REPORT_DATA -->"
     if marker not in template:
-        raise RetraceError("UI template is missing the viewer script marker")
+        raise RetraceError("UI template is missing the report data marker")
 
     logs: dict[str, dict[str, dict[str, dict[str, Any]]]] = {}
     for item, directory in zip(runs, run_dirs):
@@ -153,7 +153,8 @@ def render_report(
     injected = (
         "<script>window.__RETRACE_STATIC__ = " + _script_json(payload) + ";</script>\n"
     )
-    html = template.replace(marker, injected + marker, 1)
+    html = template.replace(marker, injected, 1)
+    html = html.replace("__RETRACE_NONCE__", "retrace-report")
 
     default_name = (
         f"retrace-compare-{run['run_id']}-{compare_id}.html"

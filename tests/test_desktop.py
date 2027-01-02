@@ -10,10 +10,12 @@ import tempfile
 import threading
 import unittest
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 from unittest import mock
 
+from retrace.core import RetraceError
 from retrace.desktop import (
     DesktopApp,
     _DesktopInstanceLock,
@@ -21,6 +23,7 @@ from retrace.desktop import (
     _read_instance_url,
     _write_json_atomic,
     create_desktop_server,
+    local_ipv4_candidates,
 )
 
 
@@ -85,6 +88,8 @@ class DesktopHubTests(unittest.TestCase):
         with self._get("/") as response:
             html = response.read().decode("utf-8")
         self.assertIn("本地运行记录器", html)
+        self.assertIn('id="lanAddress"', html)
+        self.assertIn('id="lanPick"', html)
         self.assertIn(self.app.token, html)
         self.assertIn("选择文件夹并打开", html)
         self.assertIn("检查新版本", html)
@@ -365,6 +370,216 @@ class DesktopHubTests(unittest.TestCase):
             state = json.loads(response.read().decode("utf-8"))["state"]
         self.assertFalse(state["lan_enabled"])
         self.assertIsNone(state["lan_url"])
+
+    def test_lan_toggle_rejects_non_boolean_and_huge_json_values(self) -> None:
+        with self.assertRaises(urllib.error.HTTPError) as ctx:
+            self._post("/api/lan", {"enabled": "false"}, self.app.token)
+        self.assertEqual(ctx.exception.code, 400)
+        self.assertFalse(self.app.state()["lan_enabled"])
+
+        request = urllib.request.Request(
+            self.base + "/api/run-task",
+            data=b'{"name":"x","commands":[' + b"9" * 5000 + b"]}",
+            headers={
+                "Content-Type": "application/json",
+                "X-Retrace-Desktop-Token": self.app.token,
+            },
+            method="POST",
+        )
+        with self.assertRaises(urllib.error.HTTPError) as ctx:
+            urllib.request.urlopen(request, timeout=10)
+        self.assertEqual(ctx.exception.code, 400)
+
+    def test_run_task_refuses_symlinked_project_and_temp_manifest(self) -> None:
+        projects = self.workspace / "projects"
+        projects.mkdir(parents=True, exist_ok=True)
+        outside = self.workspace.parent / "outside-task"
+        outside.mkdir()
+        try:
+            os.symlink(outside, projects / "linked-task", target_is_directory=True)
+        except OSError:
+            self.skipTest("symlink creation is not permitted on this platform")
+        with self.assertRaises(RetraceError):
+            self.app.run_task("linked task", ["echo hi"])
+        self.assertFalse((outside / "retrace.json").exists())
+
+        project_dir = projects / "temp-link-task"
+        project_dir.mkdir()
+        victim = self.workspace.parent / "victim.txt"
+        victim.write_text("keep", encoding="utf-8")
+        try:
+            os.symlink(victim, project_dir / ".retrace-manifest.tmp")
+        except OSError:
+            self.skipTest("symlink creation is not permitted on this platform")
+        with self.assertRaises(RetraceError):
+            self.app.run_task("temp link task", ["echo hi"])
+        self.assertEqual(victim.read_text(encoding="utf-8"), "keep")
+
+    def test_lan_token_redirect_sets_cookie(self) -> None:
+        class NoRedirect(urllib.request.HTTPRedirectHandler):
+            def redirect_request(self, req, fp, code, msg, headers, newurl):
+                return None
+
+        with self._post("/api/lan", {"enabled": True}, self.app.token) as response:
+            state = json.loads(response.read().decode("utf-8"))["state"]
+        try:
+            lan_url = state["lan_url"]
+            split = urllib.parse.urlsplit(lan_url)
+            token = urllib.parse.parse_qs(split.query)["token"][0]
+            direct = f"http://127.0.0.1:{split.port}/?token=" + urllib.parse.quote(
+                token, safe=""
+            )
+            opener = urllib.request.build_opener(NoRedirect)
+            with self.assertRaises(urllib.error.HTTPError) as ctx:
+                opener.open(direct, timeout=5)
+            self.assertEqual(ctx.exception.code, 303)
+            self.assertEqual(ctx.exception.headers.get("Location"), "/")
+            cookie = ctx.exception.headers.get("Set-Cookie", "")
+            self.assertIn("retrace_view=", cookie)
+            request = urllib.request.Request(
+                f"http://127.0.0.1:{split.port}/",
+                headers={"Cookie": cookie.split(";", 1)[0]},
+            )
+            with urllib.request.urlopen(request, timeout=5) as page:
+                self.assertIn("Retrace", page.read().decode("utf-8"))
+        finally:
+            self.app.set_lan(False)
+
+    def test_multiple_lan_addresses_and_address_selection(self) -> None:
+        addresses = ["192.168.1.20", "10.8.0.2", "169.254.3.4"]
+        with mock.patch(
+            "retrace.desktop.local_ipv4_candidates", return_value=addresses
+        ):
+            with self._post("/api/lan", {"enabled": True}, self.app.token) as response:
+                state = json.loads(response.read().decode("utf-8"))["state"]
+            self.assertEqual([item["address"] for item in state["lan_urls"]], addresses)
+            self.assertEqual(
+                [item["kind"] for item in state["lan_urls"]],
+                ["lan", "lan", "link_local"],
+            )
+            self.assertEqual(state["lan_address"], "192.168.1.20")
+            self.assertEqual(
+                urllib.parse.urlsplit(state["lan_url"]).hostname, "192.168.1.20"
+            )
+            self.assertEqual(
+                sum(1 for item in state["lan_urls"] if item["selected"]), 1
+            )
+
+            with self._post(
+                "/api/lan",
+                {"enabled": True, "address": "10.8.0.2"},
+                self.app.token,
+            ) as response:
+                selected = json.loads(response.read().decode("utf-8"))["state"]
+            self.assertEqual(selected["lan_address"], "10.8.0.2")
+            self.assertEqual(
+                urllib.parse.urlsplit(selected["lan_url"]).hostname, "10.8.0.2"
+            )
+            self.assertTrue(selected["lan_urls"][0]["selected"])
+
+            with self.assertRaises(urllib.error.HTTPError) as ctx:
+                self._post(
+                    "/api/lan",
+                    {"enabled": True, "address": "203.0.113.9"},
+                    self.app.token,
+                )
+            self.assertEqual(ctx.exception.code, 400)
+            with self.assertRaises(urllib.error.HTTPError) as ctx:
+                self._post(
+                    "/api/lan",
+                    {"enabled": True, "address": 123},
+                    self.app.token,
+                )
+            self.assertEqual(ctx.exception.code, 400)
+
+            with self._post("/api/lan", {"enabled": False}, self.app.token) as response:
+                disabled = json.loads(response.read().decode("utf-8"))["state"]
+            self.assertEqual(disabled["lan_urls"], [])
+            self.assertIsNone(disabled["lan_url"])
+            self.assertIsNone(disabled["lan_address"])
+
+            # Re-enabling refreshes adapters immediately instead of reusing
+            # the previous five-second candidate cache.
+            with (
+                mock.patch(
+                    "retrace.desktop.local_ipv4_candidates",
+                    return_value=["192.168.50.7"],
+                ),
+                self._post("/api/lan", {"enabled": True}, self.app.token) as response,
+            ):
+                refreshed = json.loads(response.read().decode("utf-8"))["state"]
+            self.assertEqual(
+                [item["address"] for item in refreshed["lan_urls"]], ["192.168.50.7"]
+            )
+            self.assertEqual(refreshed["lan_address"], "192.168.50.7")
+
+    def test_verify_endpoint_and_desktop_button(self) -> None:
+        with self._get("/") as response:
+            html = response.read().decode("utf-8")
+        self.assertIn("校验完整性", html)
+        self.assertIn("日志内容被改动", html)
+        self.assertIn("复制问题摘要", html)
+        self.assertIn('id="verifyPanel"', html)
+        with self._post(
+            "/api/run-task",
+            {"name": "校验测试", "commands": ["echo verify"]},
+            self.app.token,
+        ) as response:
+            data = json.loads(response.read().decode("utf-8"))
+        run_id = data["run"]["run_id"]
+        project = Path(data["state"]["project"])
+        with self._post("/api/verify", {"run": run_id}, self.app.token) as response:
+            verified = json.loads(response.read().decode("utf-8"))
+        self.assertTrue(verified["ok"], verified)
+        self.assertTrue(verified["sealed"])
+
+        run_dir = project / ".retrace" / "runs" / run_id
+        run = json.loads((run_dir / "run.json").read_text(encoding="utf-8"))
+        log_path = run_dir / run["steps"][0]["stdout_path"]
+        log_path.write_text("tampered\n", encoding="utf-8")
+        with self._post("/api/verify", {"run": run_id}, self.app.token) as response:
+            tampered = json.loads(response.read().decode("utf-8"))
+        self.assertFalse(tampered["ok"])
+        reasons = {item["reason"] for item in tampered["issues"]}
+        self.assertIn("log_changed", reasons)
+
+        with self.assertRaises(urllib.error.HTTPError) as ctx:
+            self._post("/api/verify", {"run": "no-such-run"}, self.app.token)
+        self.assertEqual(ctx.exception.code, 400)
+        body = json.loads(ctx.exception.read().decode("utf-8"))
+        self.assertIn("找不到", body["error"])
+        with self.assertRaises(urllib.error.HTTPError) as ctx:
+            self._post("/api/verify", {"run": run_id})
+        self.assertEqual(ctx.exception.code, 403)
+
+
+class LocalIPv4CandidateTests(unittest.TestCase):
+    def test_candidates_filter_loopback_and_prefer_lan_addresses(self) -> None:
+        sock = mock.MagicMock()
+        sock.getsockname.return_value = ("169.254.9.9", 0)
+        with (
+            mock.patch("retrace.desktop.socket.socket", return_value=sock),
+            mock.patch("retrace.desktop.socket.gethostname", return_value="pc"),
+            mock.patch("retrace.desktop.socket.getfqdn", return_value="pc.local"),
+            mock.patch(
+                "retrace.desktop.socket.getaddrinfo",
+                side_effect=[
+                    [(2, 1, 6, "", ("192.168.1.50", 0))],
+                    OSError("no address"),
+                ],
+            ),
+            mock.patch(
+                "retrace.desktop.socket.gethostbyname_ex",
+                side_effect=[
+                    OSError("no address"),
+                    ("pc", [], ["10.8.0.2", "127.0.0.1", "0.0.0.0"]),
+                ],
+            ),
+        ):
+            self.assertEqual(
+                local_ipv4_candidates(),
+                ["192.168.1.50", "10.8.0.2", "169.254.9.9"],
+            )
 
 
 class DesktopInstanceLockTests(unittest.TestCase):

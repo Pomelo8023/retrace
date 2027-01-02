@@ -10,6 +10,7 @@ the same Wi-Fi network.
 from __future__ import annotations
 
 import argparse
+import ipaddress
 import json
 import os
 import re
@@ -39,8 +40,9 @@ from .core import (
 )
 from .report import render_report
 from .resources import resource_dir
-from .stats import compute_stats
+from .stats import compute_stats, directory_size
 from .ui_server import create_ui_server, host_header_allowed
+from .verify import verify_run as verify_run_integrity
 
 WEB_DIR = resource_dir() / "web"
 DESKTOP_HTML = WEB_DIR / "desktop.html"
@@ -58,7 +60,7 @@ _FOLDER_PICK_LOCK = threading.Lock()
 def _read_json_object(path: Path) -> dict[str, Any]:
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+    except (OSError, UnicodeDecodeError, ValueError):
         return {}
     return data if isinstance(data, dict) else {}
 
@@ -232,27 +234,81 @@ def default_workspace() -> Path:
     return base / "retrace-desktop" / "workspace"
 
 
-def local_ipv4() -> str | None:
-    """Best-effort LAN IPv4 address without sending application traffic."""
+def _ipv4_kind(address: str) -> str:
+    try:
+        ip = ipaddress.ip_address(address)
+    except ValueError:
+        return "other"
+    if ip.is_link_local:
+        return "link_local"
+    if ip.is_private:
+        return "lan"
+    return "other"
+
+
+def local_ipv4_candidates() -> list[str]:
+    """Best-effort list of usable local IPv4 addresses, best candidate first.
+
+    Uses only local socket metadata (no packets are sent to the internet).
+    Virtual adapters (VPN/Docker) may also appear, so the desktop UI lets the
+    user pick a different address when more than one is available.
+    """
+    found: list[str] = []
+
+    def add(raw: Any) -> None:
+        if not isinstance(raw, str):
+            return
+        text = raw.strip()
+        try:
+            ip = ipaddress.ip_address(text)
+        except ValueError:
+            return
+        if ip.version != 4 or ip.is_loopback or ip.is_unspecified or ip.is_multicast:
+            return
+        if text not in found:
+            found.append(text)
+
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     try:
         sock.settimeout(0.4)
         sock.connect(("10.255.255.255", 1))
-        address = sock.getsockname()[0]
-        if address and not address.startswith("127."):
-            return address
+        add(sock.getsockname()[0])
     except OSError:
         pass
     finally:
         sock.close()
-    try:
-        for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
-            address = str(info[4][0])
-            if address and not address.startswith("127."):
-                return address
-    except OSError:
-        pass
-    return None
+
+    hosts: list[str] = []
+    for host in (socket.gethostname(), socket.getfqdn()):
+        if host and host not in hosts:
+            hosts.append(host)
+    for host in hosts:
+        try:
+            for info in socket.getaddrinfo(host, None, socket.AF_INET):
+                add(str(info[4][0]))
+        except OSError:
+            pass
+        try:
+            for addr in socket.gethostbyname_ex(host)[2]:
+                add(addr)
+        except OSError:
+            pass
+
+    def sort_key(addr: str) -> int:
+        kind = _ipv4_kind(addr)
+        if kind == "lan":
+            return 0
+        if kind == "other":
+            return 1
+        return 2
+
+    return sorted(found, key=sort_key)
+
+
+def local_ipv4() -> str | None:
+    """Return the preferred local IPv4 address (kept for compatibility)."""
+    candidates = local_ipv4_candidates()
+    return candidates[0] if candidates else None
 
 
 _WINDOWS_RESERVED_NAMES = frozenset(
@@ -279,6 +335,7 @@ class DesktopApp:
         self.demo_project = self.workspace / "demo"
         self._ensure_demo()
         self._state_data = self._load_state()
+        self._storage_cache: tuple[Path, int, float] | None = None
         self._onboarding_dismissed = bool(self._state_data.get("onboarding_dismissed"))
         self.current_project = self._initial_project(
             self._state_data.get("last_project")
@@ -287,6 +344,7 @@ class DesktopApp:
         self.shutdown_event = threading.Event()
         self.lan_enabled = False
         self._lock = threading.RLock()
+        self._task_lock = threading.Lock()
         self._viewer = create_ui_server(
             self.current_project, host="127.0.0.1", port=0, quiet=True
         )
@@ -301,6 +359,9 @@ class DesktopApp:
         self._lan: Any = None
         self._lan_thread: threading.Thread | None = None
         self._lan_port: int | None = None
+        self._lan_token: str | None = None
+        self._lan_address: str | None = None
+        self._lan_candidates_cache: tuple[float, list[str]] | None = None
 
     def _state_file(self) -> Path:
         return self.workspace / STATE_FILE
@@ -347,7 +408,7 @@ class DesktopApp:
     # -- demo / project lifecycle -----------------------------------------
     def _ensure_demo(self) -> None:
         runs_dir = self.demo_project / ".retrace" / "runs"
-        if runs_dir.is_dir() and any(runs_dir.iterdir()):
+        if not runs_dir.is_symlink() and runs_dir.is_dir() and any(runs_dir.iterdir()):
             return
         manifest = DEMO_SOURCE / "retrace.json"
         seed_runs = DEMO_SOURCE / "seed_runs"
@@ -356,7 +417,9 @@ class DesktopApp:
         self.demo_project.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(manifest, self.demo_project / "retrace.json")
         runs_dir.parent.mkdir(parents=True, exist_ok=True)
-        if runs_dir.exists():
+        if runs_dir.is_symlink() or (runs_dir.exists() and not runs_dir.is_dir()):
+            runs_dir.unlink()
+        elif runs_dir.exists():
             shutil.rmtree(runs_dir)
         shutil.copytree(seed_runs, runs_dir)
 
@@ -364,13 +427,49 @@ class DesktopApp:
     def viewer_url(self) -> str:
         return f"http://127.0.0.1:{self._viewer_port}/"
 
+    def _lan_candidates(self) -> list[str]:
+        now = time.monotonic()
+        cached = self._lan_candidates_cache
+        if cached and now - cached[0] < 5.0:
+            return list(cached[1])
+        values = local_ipv4_candidates()
+        self._lan_candidates_cache = (now, values)
+        return list(values)
+
+    def _lan_urls(self) -> list[dict[str, Any]]:
+        if not self.lan_enabled or self._lan_port is None or not self._lan_token:
+            return []
+        addresses = self._lan_candidates()
+        if not addresses:
+            return []
+        selected = self._lan_address if self._lan_address in addresses else addresses[0]
+        ordered = [selected, *[addr for addr in addresses if addr != selected]]
+        token = urllib.parse.quote(self._lan_token, safe="")
+        return [
+            {
+                "url": f"http://{address}:{self._lan_port}/?token={token}",
+                "address": address,
+                "kind": _ipv4_kind(address),
+                "selected": address == selected,
+            }
+            for address in ordered
+        ]
+
     def _lan_url(self) -> str | None:
-        if not self.lan_enabled or self._lan_port is None:
-            return None
-        address = local_ipv4()
-        if not address:
-            return None
-        return f"http://{address}:{self._lan_port}/"
+        urls = self._lan_urls()
+        return urls[0]["url"] if urls else None
+
+    def _storage_bytes(self, root: Path) -> int:
+        now = time.monotonic()
+        cached = self._storage_cache
+        if cached and cached[0] == root and now - cached[2] < 60:
+            return cached[1]
+        size = directory_size(root / ".retrace")
+        self._storage_cache = (root, size, now)
+        return size
+
+    def _invalidate_storage_cache(self) -> None:
+        self._storage_cache = None
 
     def set_project(self, path: Path | str) -> None:
         root = Path(path).expanduser().resolve()
@@ -378,6 +477,7 @@ class DesktopApp:
             raise RetraceError(f"找不到这个项目文件夹：{root}")
         with self._lock:
             self.current_project = root
+            self._invalidate_storage_cache()
             # Both servers read project_root per request; pointing them at the
             # new folder keeps existing URLs and phone links stable.
             self._viewer.project_root = root
@@ -390,13 +490,35 @@ class DesktopApp:
                 # A read-only workspace should not block viewing an existing project.
                 pass
 
-    def set_lan(self, enabled: bool) -> None:
+    def set_lan(self, enabled: bool, address: str | None = None) -> None:
         with self._lock:
             if enabled:
+                if address is None:
+                    # Refresh the adapter list when the user re-opens phone
+                    # access, so a just-connected Wi-Fi network is visible.
+                    self._lan_candidates_cache = None
+                candidates = self._lan_candidates()
+                if address is not None:
+                    if not isinstance(address, str) or address not in candidates:
+                        raise RetraceError(
+                            "找不到这个局域网地址，请刷新手机访问卡片后重试"
+                        )
+                    self._lan_address = address
+                elif (
+                    self._lan_address is not None
+                    and self._lan_address not in candidates
+                ):
+                    self._lan_address = None
                 if self._lan is None:
+                    token = secrets.token_urlsafe(24)
                     self._lan = create_ui_server(
-                        self.current_project, host="0.0.0.0", port=0, quiet=True
+                        self.current_project,
+                        host="0.0.0.0",
+                        port=0,
+                        quiet=True,
+                        access_token=token,
                     )
+                    self._lan_token = token
                     self._lan_port = int(self._lan.server_address[1])
                     self._lan_thread = threading.Thread(
                         target=self._lan.serve_forever,
@@ -408,11 +530,13 @@ class DesktopApp:
                 self.lan_enabled = True
             else:
                 self.lan_enabled = False
+                self._lan_address = None
                 if self._lan is not None:
                     server, thread = self._lan, self._lan_thread
                     self._lan = None
                     self._lan_thread = None
                     self._lan_port = None
+                    self._lan_token = None
                     server.shutdown()
                     server.server_close()
                     if thread is not None:
@@ -433,10 +557,16 @@ class DesktopApp:
         with self._lock:
             try:
                 runs = list_runs(self.current_project)
-                stats = compute_stats(self.current_project)
-            except RetraceError:
+                stats = compute_stats(
+                    self.current_project,
+                    runs=runs,
+                    storage_bytes=self._storage_bytes(self.current_project),
+                )
+            except (RetraceError, OSError, ValueError, TypeError):
                 runs = []
                 stats = None
+            recent_runs = [run_summary(run) for run in runs[:RECENT_RUN_LIMIT]]
+            lan_urls = self._lan_urls()
             return {
                 "version": RETRACE_VERSION,
                 "is_windows": os.name == "nt",
@@ -449,9 +579,11 @@ class DesktopApp:
                 "stats": stats,
                 "viewer_url": self.viewer_url,
                 "lan_enabled": self.lan_enabled,
-                "lan_url": self._lan_url(),
+                "lan_url": lan_urls[0]["url"] if lan_urls else None,
+                "lan_urls": lan_urls,
+                "lan_address": lan_urls[0]["address"] if lan_urls else None,
                 "sample_steps": self._sample_commands(),
-                "recent_runs": [run_summary(run) for run in runs[:RECENT_RUN_LIMIT]],
+                "recent_runs": recent_runs,
                 "recent_limit": RECENT_RUN_LIMIT,
                 "show_onboarding": not self._onboarding_dismissed,
             }
@@ -482,8 +614,10 @@ class DesktopApp:
         if len(cleaned) > 20:
             raise RetraceError("最多支持 20 个步骤")
         title = name.strip()
-        project_dir = self.workspace / "projects" / _safe_slug(title)
-        project_dir.mkdir(parents=True, exist_ok=True)
+        projects_root = self.workspace / "projects"
+        project_dir = projects_root / _safe_slug(title)
+        if project_dir.is_symlink():
+            raise RetraceError("任务目录是一个符号链接，已拒绝写入")
         manifest = {
             "name": title,
             "steps": [
@@ -495,34 +629,47 @@ class DesktopApp:
             manifest["record_logs"] = False
         manifest_path = project_dir / "retrace.json"
         temp_path = project_dir / ".retrace-manifest.tmp"
-        temp_path.write_text(
-            json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
-        )
-        os.replace(temp_path, manifest_path)
-        try:
-            run = run_manifest(manifest_path, project_root=project_dir)
-        except RetraceError as exc:
-            raise RetraceError(f"运行失败：{exc}") from exc
-        self.set_project(project_dir)
-        steps = run.get("steps") or []
-        failed_index = next(
-            (
-                index
-                for index, step in enumerate(steps)
-                if isinstance(step, dict) and step.get("status") == "failed"
-            ),
-            None,
-        )
-        return {
-            "state": self.state(),
-            "run": {
-                "run_id": run.get("run_id"),
-                "status": run.get("status"),
-                "logs_recorded": run.get("logs_recorded", True),
-                "failed_step": run.get("failed_step"),
-                "failed_step_index": failed_index,
-            },
-        }
+        with self._task_lock:
+            try:
+                project_dir.mkdir(parents=True, exist_ok=True)
+                if project_dir.is_symlink() or temp_path.is_symlink():
+                    raise OSError("refusing to write through a symbolic link")
+                temp_path.write_text(
+                    json.dumps(manifest, ensure_ascii=False, indent=2) + "\n",
+                    encoding="utf-8",
+                )
+                os.replace(temp_path, manifest_path)
+            except OSError as exc:
+                try:
+                    temp_path.unlink(missing_ok=True)
+                except OSError:
+                    pass
+                raise RetraceError(f"保存任务配置失败：{exc}") from exc
+            try:
+                run = run_manifest(manifest_path, project_root=project_dir)
+            except RetraceError as exc:
+                raise RetraceError(f"运行失败：{exc}") from exc
+            self.set_project(project_dir)
+            self._invalidate_storage_cache()
+            steps = run.get("steps") or []
+            failed_index = next(
+                (
+                    index
+                    for index, step in enumerate(steps)
+                    if isinstance(step, dict) and step.get("status") == "failed"
+                ),
+                None,
+            )
+            return {
+                "state": self.state(),
+                "run": {
+                    "run_id": run.get("run_id"),
+                    "status": run.get("status"),
+                    "logs_recorded": run.get("logs_recorded", True),
+                    "failed_step": run.get("failed_step"),
+                    "failed_step_index": failed_index,
+                },
+            }
 
     def import_bundle(self, data: bytes) -> dict[str, Any]:
         """Import an uploaded run zip into the currently open project."""
@@ -541,6 +688,7 @@ class DesktopApp:
             archive.write_bytes(data)
             with self._lock:
                 run = import_run(self.current_project, archive)
+                self._invalidate_storage_cache()
             return {"state": self.state(), "run": run_summary(run)}
         except RetraceError as exc:
             message = str(exc).lower()
@@ -559,6 +707,7 @@ class DesktopApp:
                     "absolute path",
                     "path traversal",
                     "symbolic link",
+                    "symbolic-link",
                     "encrypted",
                     "duplicate file",
                 )
@@ -576,8 +725,15 @@ class DesktopApp:
                 )
             ):
                 friendly = "运行包结构不正确，请确认是用 Retrace 导出的运行包"
-            elif "run.json is invalid" in message or "invalid run" in message:
-                friendly = "运行包里的运行记录已损坏，无法导入"
+            elif any(
+                key in message
+                for key in (
+                    "run.json is invalid",
+                    "invalid run",
+                    "run record",
+                )
+            ):
+                friendly = "运行包里的运行记录格式不正确或已损坏，无法导入"
             else:
                 friendly = f"导入失败：{exc}"
             raise RetraceError(friendly) from exc
@@ -585,6 +741,24 @@ class DesktopApp:
             raise RetraceError(f"导入失败：{exc}") from exc
         finally:
             shutil.rmtree(temp_dir, ignore_errors=True)
+
+    def verify_run(self, run_id: Any) -> dict[str, Any]:
+        """Check one run's recorded hashes, logs and content seal."""
+        if not isinstance(run_id, str) or not run_id.strip():
+            raise RetraceError("请选择要校验的运行记录")
+        run_id = run_id.strip()
+        with self._lock:
+            try:
+                return verify_run_integrity(self.current_project, run_id)
+            except RetraceError as exc:
+                message = str(exc).lower()
+                if "not found" in message or "no such run" in message:
+                    raise RetraceError(
+                        "找不到这次运行记录，可能已被删除；请刷新后重试"
+                    ) from exc
+                if "invalid" in message or "run id" in message:
+                    raise RetraceError("运行记录编号不正确，请刷新后重试") from exc
+                raise RetraceError(f"校验失败：{exc}") from exc
 
     def build_report(self, run_id: Any, compare_id: Any = None) -> tuple[str, bytes]:
         """Render a single-run or two-run offline HTML report and return it."""
@@ -637,6 +811,7 @@ class DesktopApp:
             self._lan = None
             self._lan_thread = None
             self._lan_port = None
+            self._lan_token = None
             self.lan_enabled = False
             viewer, viewer_thread = self._viewer, self._viewer_thread
         for server, thread in ((lan, lan_thread), (viewer, viewer_thread)):
@@ -775,6 +950,8 @@ class DesktopHandler(BaseHTTPRequestHandler):
                     raise RetraceError("请填写项目文件夹路径")
                 self.app.set_project(cleaned)
                 return self._send_json({"state": self.app.state()})
+            if path == "/api/verify":
+                return self._send_json(self.app.verify_run(payload.get("run")))
             if path == "/api/run-task":
                 return self._send_json(
                     self.app.run_task(
@@ -784,7 +961,13 @@ class DesktopHandler(BaseHTTPRequestHandler):
                     )
                 )
             if path == "/api/lan":
-                self.app.set_lan(bool(payload.get("enabled")))
+                enabled = payload.get("enabled")
+                if not isinstance(enabled, bool):
+                    raise ValueError("手机访问开关必须是布尔值")
+                address = payload.get("address")
+                if address is not None and not isinstance(address, str):
+                    raise ValueError("局域网地址格式不正确")
+                self.app.set_lan(enabled, address=address if enabled else None)
                 return self._send_json({"state": self.app.state()})
             return self._send_json({"error": "not found"}, status=404)
         except RetraceError as exc:
@@ -807,7 +990,7 @@ class DesktopHandler(BaseHTTPRequestHandler):
         raw = self.rfile.read(length)
         try:
             data = json.loads(raw.decode("utf-8"))
-        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        except (UnicodeDecodeError, ValueError) as exc:
             raise ValueError("invalid JSON body") from exc
         if not isinstance(data, dict):
             raise RetraceError("JSON body must be an object")
@@ -832,6 +1015,8 @@ class DesktopHandler(BaseHTTPRequestHandler):
             html = DESKTOP_HTML.read_text(encoding="utf-8")
         except OSError:
             return self._send_text("Retrace desktop page is missing.", status=500)
+        nonce = secrets.token_urlsafe(16)
+        html = html.replace("__RETRACE_NONCE__", nonce)
         html = html.replace("__RETRACE_TOKEN__", self.app.token)
         self._send_bytes(
             html.encode("utf-8"),
@@ -839,11 +1024,12 @@ class DesktopHandler(BaseHTTPRequestHandler):
             extra_headers={
                 "Content-Security-Policy": (
                     "default-src 'self'; "
-                    "script-src 'self' 'unsafe-inline'; "
+                    f"script-src 'self' 'nonce-{nonce}'; "
                     "style-src 'self' 'unsafe-inline'; "
                     "img-src 'self' data:; "
                     "connect-src 'self'; "
                     "font-src 'self'; "
+                    "object-src 'none'; "
                     "base-uri 'none'; "
                     "form-action 'none'; "
                     "frame-ancestors 'none'"
@@ -931,7 +1117,15 @@ def main(argv: list[str] | None = None) -> int:
     instance_written = False
     if not args.self_test:
         lock = _DesktopInstanceLock(workspace)
-        if not lock.acquire():
+        try:
+            acquired = lock.acquire()
+        except OSError as exc:
+            _show_fatal(
+                f"Retrace 启动失败：无法创建工作目录锁：{exc}",
+                dialog=not args.self_test,
+            )
+            return 2
+        if not acquired:
             existing = _existing_instance_url(workspace)
             if existing:
                 _log(f"Retrace 桌面版已经在运行：{existing}")
@@ -947,7 +1141,7 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         app, server = create_desktop_app(workspace, args.port)
-    except RetraceError as exc:
+    except (RetraceError, OSError) as exc:
         if lock is not None:
             lock.release()
         _show_fatal(f"Retrace 启动失败：{exc}", dialog=not args.self_test)

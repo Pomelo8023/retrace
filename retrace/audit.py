@@ -6,7 +6,13 @@ import json
 from pathlib import Path
 from typing import Any
 
-from .core import RetraceError, list_runs, load_run, run_directory
+from .core import (
+    RetraceError,
+    list_runs,
+    load_run,
+    refresh_run_integrity,
+    run_directory,
+)
 from .redact import (
     DEFAULT_RULE_LABELS,
     STREAM_REDACT_THRESHOLD,
@@ -20,7 +26,7 @@ def _run_patterns(run_dir: Path) -> list[str]:
     manifest = run_dir / "manifest.json"
     try:
         data = json.loads(manifest.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+    except (OSError, UnicodeDecodeError, ValueError):
         return []
     raw = data.get("redact") if isinstance(data, dict) else None
     if not isinstance(raw, list):
@@ -143,6 +149,17 @@ def scan_run(
         else:
             remaining_matches += matches
         findings.append(item)
+
+    if fix and total_matches:
+        try:
+            # run.json itself may have been redacted; reload it before writing
+            # it back so stale in-memory secrets are never reintroduced.
+            updated_run = load_run(root, run["run_id"])
+            refresh_run_integrity(run_dir, updated_run)
+        except RetraceError as exc:
+            raise RetraceError(
+                f"cannot refresh run integrity after redaction: {exc}"
+            ) from exc
 
     return {
         "run_id": run["run_id"],

@@ -24,14 +24,19 @@ def parse_since(raw: str | None) -> datetime | None:
         return None
     match = _SINCE_RE.match(text)
     if match:
-        amount = int(match.group(1))
-        unit = match.group(2).lower()
-        delta = {
-            "m": timedelta(minutes=amount),
-            "h": timedelta(hours=amount),
-            "d": timedelta(days=amount),
-        }[unit]
-        return datetime.now(timezone.utc) - delta
+        try:
+            amount = int(match.group(1))
+            unit = match.group(2).lower()
+            delta = {
+                "m": timedelta(minutes=amount),
+                "h": timedelta(hours=amount),
+                "d": timedelta(days=amount),
+            }[unit]
+            return datetime.now(timezone.utc) - delta
+        except (ValueError, OverflowError) as exc:
+            raise RetraceError(
+                f"invalid --since value: {raw!r} (use 30m, 24h, 7d or YYYY-MM-DD)"
+            ) from exc
     try:
         parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
     except ValueError as exc:
@@ -97,6 +102,23 @@ def _snippet(text: str, terms: list[str], context: int) -> str:
     return snippet
 
 
+def _inspect_field(
+    label: str,
+    text: str,
+    state: tuple[list[str], set[str], list[dict[str, str]], bool, int],
+) -> None:
+    terms, found_terms, snippets, collect_snippets, context = state
+    lowered = text.lower()
+    present = [term for term in terms if term in lowered]
+    if not present:
+        return
+    found_terms.update(present)
+    if collect_snippets and len(snippets) < 3:
+        snippet = _snippet(text, present, context)
+        if snippet:
+            snippets.append({"field": label, "snippet": snippet})
+
+
 def search_runs(
     project_root: Path | str,
     query: str,
@@ -128,7 +150,9 @@ def search_runs(
     ):
         raise RetraceError("context must be between 0 and 400")
     since_dt = parse_since(since) if isinstance(since, str) else since
-    terms = [term for term in _WHITESPACE_RE.split(query.lower()) if term]
+    terms = list(
+        dict.fromkeys(term for term in _WHITESPACE_RE.split(query.lower()) if term)
+    )
 
     results: list[dict[str, Any]] = []
     total = 0
@@ -146,37 +170,50 @@ def search_runs(
             if started is None or started < since_dt:
                 continue
         run_dir = run_directory(root, run)
-        fields: list[tuple[str, str]] = [
-            ("run_id", str(run.get("run_id") or "")),
-            ("project", str(run.get("project") or "")),
-            ("manifest", str(run.get("manifest_path") or "")),
-        ]
-        for step in run.get("steps", []):
-            if not isinstance(step, dict):
-                continue
-            step_id = str(step.get("id") or "?")
-            fields.append((f"step {step_id} · id", step_id))
-            fields.append((f"step {step_id} · command", str(step.get("command") or "")))
-            for stream in ("stdout", "stderr"):
-                path = _log_path(run_dir, step, stream)
-                if path is not None:
-                    fields.append((f"step {step_id} · {stream}", _read_log(path)))
-        haystack = "\n".join(text for _, text in fields).lower()
-        if not all(term in haystack for term in terms):
+        collect_snippets = len(results) < limit
+        found_terms: set[str] = set()
+        snippets: list[dict[str, str]] = []
+
+        state = (terms, found_terms, snippets, collect_snippets, context)
+        _inspect_field("run_id", str(run.get("run_id") or ""), state)
+        _inspect_field("project", str(run.get("project") or ""), state)
+        _inspect_field("manifest", str(run.get("manifest_path") or ""), state)
+
+        if len(found_terms) < len(terms) or (collect_snippets and len(snippets) < 3):
+            for step in run.get("steps", []):
+                if not isinstance(step, dict):
+                    continue
+                step_id = str(step.get("id") or "?")
+                _inspect_field(f"step {step_id} · id", step_id, state)
+                _inspect_field(
+                    f"step {step_id} · command",
+                    str(step.get("command") or ""),
+                    state,
+                )
+                if len(found_terms) >= len(terms) and (
+                    not collect_snippets or len(snippets) >= 3
+                ):
+                    break
+                for stream in ("stdout", "stderr"):
+                    path = _log_path(run_dir, step, stream)
+                    if path is not None:
+                        _inspect_field(
+                            f"step {step_id} · {stream}", _read_log(path), state
+                        )
+                    if len(found_terms) >= len(terms) and (
+                        not collect_snippets or len(snippets) >= 3
+                    ):
+                        break
+                if len(found_terms) >= len(terms) and (
+                    not collect_snippets or len(snippets) >= 3
+                ):
+                    break
+
+        if len(found_terms) < len(terms):
             continue
         total += 1
-        if len(results) >= limit:
+        if not collect_snippets:
             continue
-        snippets: list[dict[str, str]] = []
-        for label, text in fields:
-            lowered = text.lower()
-            if not any(term in lowered for term in terms):
-                continue
-            snippet = _snippet(text, terms, context)
-            if snippet:
-                snippets.append({"field": label, "snippet": snippet})
-            if len(snippets) >= 3:
-                break
         item = run_summary(run)
         item["failed_step"] = run.get("failed_step")
         item["matches"] = snippets

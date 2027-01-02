@@ -10,12 +10,16 @@ from __future__ import annotations
 import ipaddress
 import json
 import re
+import secrets
 import sys
 import tempfile
 import threading
+import time
 import urllib.parse
 import webbrowser
+from collections import deque
 from http import HTTPStatus
+from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -34,9 +38,15 @@ from .resources import resource_dir
 
 INDEX_PATH = resource_dir() / "web" / "index.html"
 MAX_LOG_BYTES = 2 * 1024 * 1024
+ACCESS_COOKIE = "retrace_view"
+ACCESS_HEADER = "X-Retrace-Access-Token"
+AUTH_FAILURE_LIMIT = 20
+AUTH_FAILURE_WINDOW_SECONDS = 60.0
+AUTH_BLOCK_SECONDS = 60.0
+AUTH_MAX_TRACKED_CLIENTS = 512
 
 _RUN_ROUTE = re.compile(r"^/api/runs/([^/]+)$")
-_LOG_ROUTE = re.compile(r"^/api/runs/([^/]+)/steps/(\d+)/(stdout|stderr)$")
+_LOG_ROUTE = re.compile(r"^/api/runs/([^/]+)/steps/(\d{1,9})/(stdout|stderr)$")
 _EXPORT_ROUTE = re.compile(r"^/api/runs/([^/]+)/export$")
 _DIFF_ROUTE = re.compile(r"^/api/runs/([^/]+)/diff/([^/]+)$")
 _DIFF_REPORT_ROUTE = re.compile(r"^/api/runs/([^/]+)/diff/([^/]+)/report$")
@@ -73,14 +83,100 @@ class RetraceUIHandler(BaseHTTPRequestHandler):
         if not getattr(self.server, "quiet", True):
             super().log_message(format, *args)
 
+    def _access_token(self) -> str | None:
+        token = getattr(self.server, "access_token", None)
+        return token if isinstance(token, str) and token else None
+
+    def _supplied_cookie_token(self) -> str:
+        raw = self.headers.get("Cookie")
+        if not raw:
+            return ""
+        cookie = SimpleCookie()
+        try:
+            cookie.load(raw)
+        except Exception:  # noqa: BLE001 - ignore malformed Cookie headers
+            return ""
+        morsel = cookie.get(ACCESS_COOKIE)
+        return morsel.value if morsel is not None else ""
+
+    def _request_authorized(self, token: str) -> bool:
+        supplied = self.headers.get(ACCESS_HEADER, "")
+        if not supplied:
+            supplied = self._supplied_cookie_token()
+        return bool(supplied) and secrets.compare_digest(supplied, token)
+
+    def _deny_access(self, status: int, message: str) -> None:
+        if urllib.parse.urlsplit(self.path).path.startswith("/api/"):
+            self._send_json({"error": message}, status=status)
+        else:
+            self._send_text(message, "text/plain; charset=utf-8", status=status)
+
+    def _client_address(self) -> str:
+        try:
+            return str(self.client_address[0])
+        except (AttributeError, IndexError, TypeError):
+            return "unknown"
+
+    def _check_lan_access(self, path: str) -> bool:
+        """Return True when this request was answered by the access check."""
+        token = self._access_token()
+        if token is None:
+            return False
+        client = self._client_address()
+        if self.server.auth_blocked(client):
+            self._deny_access(429, "尝试次数过多，请稍后再试")
+            return True
+        if path in ("/", "/index.html"):
+            query = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+            supplied = query.get("token", [""])[0]
+            if supplied and secrets.compare_digest(supplied, token):
+                self._send_redirect_with_cookie("/", token)
+                return True
+        if self._request_authorized(token):
+            return False
+        self.server.record_auth_failure(client)
+        status = 429 if self.server.auth_blocked(client) else 403
+        message = (
+            "尝试次数过多，请稍后再试"
+            if status == 429
+            else "需要有效的手机访问链接（请从电脑上的 Retrace 复制最新链接）"
+        )
+        self._deny_access(status, message)
+        return True
+
+    def _send_redirect_with_cookie(self, location: str, token: str) -> None:
+        try:
+            self.send_response(HTTPStatus.SEE_OTHER)
+            self.send_header("Location", location)
+            self.send_header(
+                "Set-Cookie",
+                f"{ACCESS_COOKIE}={token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=43200",
+            )
+            self.send_header("Content-Length", "0")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Referrer-Policy", "no-referrer")
+            self.send_header("X-Frame-Options", "DENY")
+            self.end_headers()
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+
     def do_GET(self) -> None:
+        path = urllib.parse.urlsplit(self.path).path
         if not host_header_allowed(self.headers.get("Host")):
-            if urllib.parse.urlsplit(self.path).path.startswith("/api/"):
+            if path.startswith("/api/"):
                 return self._send_json({"error": "forbidden host"}, status=403)
             return self._send_text(
                 "Forbidden host", "text/plain; charset=utf-8", status=403
             )
         try:
+            if path == "/favicon.ico":
+                self.send_response(HTTPStatus.NO_CONTENT)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+            if self._check_lan_access(path):
+                return
             self._route()
         except RetraceError as exc:
             status = (
@@ -108,11 +204,6 @@ class RetraceUIHandler(BaseHTTPRequestHandler):
 
         if path in ("/", "/index.html"):
             return self._serve_index()
-        if path == "/favicon.ico":
-            self.send_response(HTTPStatus.NO_CONTENT)
-            self.send_header("Content-Length", "0")
-            self.end_headers()
-            return
         if path == "/api/health":
             return self._send_json(
                 {
@@ -170,22 +261,25 @@ class RetraceUIHandler(BaseHTTPRequestHandler):
 
     def _serve_index(self) -> None:
         try:
-            body = INDEX_PATH.read_bytes()
+            template = INDEX_PATH.read_text(encoding="utf-8")
         except OSError:
             return self._send_text(
                 "Retrace UI asset is missing.", "text/plain; charset=utf-8", status=500
             )
+        nonce = secrets.token_urlsafe(16)
+        body = template.replace("__RETRACE_NONCE__", nonce).encode("utf-8")
         self._send_bytes(
             body,
             "text/html; charset=utf-8",
             extra_headers={
                 "Content-Security-Policy": (
                     "default-src 'self'; "
-                    "script-src 'self' 'unsafe-inline'; "
+                    f"script-src 'self' 'nonce-{nonce}'; "
                     "style-src 'self' 'unsafe-inline'; "
                     "img-src 'self' data:; "
                     "connect-src 'self'; "
                     "font-src 'self'; "
+                    "object-src 'none'; "
                     "base-uri 'none'; "
                     "form-action 'none'; "
                     "frame-ancestors 'none'"
@@ -322,11 +416,62 @@ class RetraceHTTPServer(ThreadingHTTPServer):
     allow_reuse_address = True
 
     def __init__(
-        self, server_address: tuple[str, int], project_root: Path, quiet: bool = True
+        self,
+        server_address: tuple[str, int],
+        project_root: Path,
+        quiet: bool = True,
+        access_token: str | None = None,
     ) -> None:
         self.project_root = project_root.resolve()
         self.quiet = quiet
+        self.access_token = access_token if access_token else None
+        self._auth_lock = threading.Lock()
+        # Auth failures are tracked per client address so one device on the
+        # LAN cannot lock the phone link for everyone else. The number of
+        # tracked addresses is capped to bound memory use.
+        self._auth_failures: dict[str, deque[float]] = {}
+        self._auth_blocked_until: dict[str, float] = {}
         super().__init__(server_address, RetraceUIHandler)
+
+    @staticmethod
+    def _auth_client_key(client: str | None) -> str:
+        text = (client or "").strip()
+        return text or "unknown"
+
+    def _prune_auth_locked(self, now: float) -> None:
+        for key in list(self._auth_failures):
+            failures = self._auth_failures[key]
+            while failures and now - failures[0] > AUTH_FAILURE_WINDOW_SECONDS:
+                failures.popleft()
+            if not failures and now >= self._auth_blocked_until.get(key, 0.0):
+                self._auth_failures.pop(key, None)
+                self._auth_blocked_until.pop(key, None)
+        for key, until in list(self._auth_blocked_until.items()):
+            if now >= until:
+                self._auth_blocked_until.pop(key, None)
+
+    def record_auth_failure(self, client: str = "unknown") -> None:
+        key = self._auth_client_key(client)
+        now = time.monotonic()
+        with self._auth_lock:
+            self._prune_auth_locked(now)
+            if key not in self._auth_failures and key not in self._auth_blocked_until:
+                tracked = set(self._auth_failures) | set(self._auth_blocked_until)
+                if len(tracked) >= AUTH_MAX_TRACKED_CLIENTS:
+                    return
+                self._auth_failures[key] = deque()
+            failures = self._auth_failures.setdefault(key, deque())
+            while failures and now - failures[0] > AUTH_FAILURE_WINDOW_SECONDS:
+                failures.popleft()
+            failures.append(now)
+            if len(failures) >= AUTH_FAILURE_LIMIT:
+                self._auth_blocked_until[key] = now + AUTH_BLOCK_SECONDS
+                failures.clear()
+
+    def auth_blocked(self, client: str = "unknown") -> bool:
+        key = self._auth_client_key(client)
+        with self._auth_lock:
+            return time.monotonic() < self._auth_blocked_until.get(key, 0.0)
 
 
 def create_ui_server(
@@ -334,6 +479,7 @@ def create_ui_server(
     host: str = "127.0.0.1",
     port: int = 8765,
     quiet: bool = True,
+    access_token: str | None = None,
 ) -> RetraceHTTPServer:
     root = Path(project_root).expanduser().resolve()
     if not root.is_dir():
@@ -342,8 +488,14 @@ def create_ui_server(
         raise RetraceError("port must be between 0 and 65535")
     if not INDEX_PATH.is_file():
         raise RetraceError(f"UI asset is missing: {INDEX_PATH}")
+    # Any listener beyond loopback must require a token, even if a caller
+    # forgot to pass one explicitly.
+    if access_token is None and host not in ("127.0.0.1", "localhost", "::1"):
+        access_token = secrets.token_urlsafe(24)
     try:
-        return RetraceHTTPServer((host, port), root, quiet=quiet)
+        return RetraceHTTPServer(
+            (host, port), root, quiet=quiet, access_token=access_token
+        )
     except OSError as exc:
         raise RetraceError(f"cannot bind {host}:{port}: {exc}") from exc
 
@@ -367,13 +519,16 @@ def serve_ui(
     if ":" in display_host and not display_host.startswith("["):
         display_host = f"[{display_host}]"
     url = f"http://{display_host}:{actual_port}/"
+    if server.access_token:
+        url += "?token=" + urllib.parse.quote(server.access_token, safe="")
 
     print(f"Retrace UI: {url}")
     print(f"Project: {root}")
     print(f"Version: {RETRACE_VERSION} (read-only local trace viewer)")
     if host not in ("127.0.0.1", "localhost", "::1"):
         print(
-            "Warning: the UI is listening beyond loopback; anyone who can reach it can read run logs.",
+            "Warning: the UI is listening beyond loopback. The printed link contains "
+            "an access token; anyone with the link can read run logs until the server stops.",
             file=sys.stderr,
         )
     print("Press Ctrl+C to stop.")
@@ -391,6 +546,8 @@ def serve_ui(
 
 
 __all__ = [
+    "ACCESS_COOKIE",
+    "ACCESS_HEADER",
     "MAX_LOG_BYTES",
     "RetraceHTTPServer",
     "create_ui_server",

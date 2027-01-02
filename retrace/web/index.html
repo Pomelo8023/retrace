@@ -6,7 +6,7 @@
   <meta name="color-scheme" content="dark">
   <title>Retrace · 本地运行记录台</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%230b1220'/%3E%3Cpath d='M22 12a8 8 0 1 0 .7 8.5' fill='none' stroke='%237dd3fc' stroke-width='2.4' stroke-linecap='round'/%3E%3Cpath d='M22 7v6h-6' fill='none' stroke='%237dd3fc' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3Ccircle cx='16' cy='16' r='2.2' fill='%23a78bfa'/%3E%3C/svg%3E">
-  <style>
+  <style nonce="__RETRACE_NONCE__">
     :root {
       --bg: #07090f;
       --panel: rgba(13, 18, 29, 0.68);
@@ -1218,7 +1218,7 @@
       <div class="run-list" id="runList" aria-live="polite"></div>
       <div class="sidebar-foot">
         <span class="local-badge">本地只读</span>
-        <span id="versionText">v0.8.0 · 仅本机</span>
+        <span id="versionText">v0.11.0 · 仅本机</span>
       </div>
     </aside>
 
@@ -1239,7 +1239,8 @@
   <dialog class="diff-dialog" id="diffDialog" aria-label="运行对比"></dialog>
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
-  <script>
+  <!-- RETRACE_REPORT_DATA -->
+  <script nonce="__RETRACE_NONCE__">
     const STATIC_DATA = window.__RETRACE_STATIC__ || null;
     const STATIC_DIFF = STATIC_DATA && STATIC_DATA.diff ? STATIC_DATA.diff : null;
     const STATIC_DIFF_PAIR = STATIC_DATA && Array.isArray(STATIC_DATA.diffPair) ? STATIC_DATA.diffPair : null;
@@ -1247,7 +1248,7 @@
       runs: [],
       health: null,
       projectName: '当前项目',
-      retraceVersion: '0.10.0',
+      retraceVersion: '0.11.0',
       selectedRunId: null,
       run: null,
       selectedStep: 0,
@@ -2071,7 +2072,7 @@
     function diffResultHTML(diff) {
       const steps = diff.steps || {};
       const parts = [];
-      const summaryText = diff.identical ? '两次运行语义一致（仅耗时可能不同）' : '两次运行存在差异';
+      const summaryText = diff.identical ? (diff.labels_differ ? '两次运行执行结果一致（标签或耗时不同）' : '两次运行语义一致（仅耗时可能不同）') : '两次运行存在差异';
       parts.push(`<div class="diff-summary ${diff.identical ? 'ok' : 'changed'}">${icon(diff.identical ? 'layers' : 'alert')}<span>${summaryText}</span></div>`);
       if ((diff.label_changes || []).length) {
         parts.push(`<div class="diff-section"><h3>标签变化</h3>${diff.label_changes.map((change) => `

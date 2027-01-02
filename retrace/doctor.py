@@ -12,6 +12,7 @@ from typing import Any
 from .core import (
     MANIFEST_FILE,
     RETRACE_VERSION,
+    RUNS_DIR,
     STATE_DIR,
     RetraceError,
     ensure_state_gitignore,
@@ -113,7 +114,16 @@ def run_doctor(
 
         state_dir = root / STATE_DIR
         ignore = state_dir / ".gitignore"
-        if not state_dir.is_dir():
+        if state_dir.is_symlink() or (state_dir.exists() and not state_dir.is_dir()):
+            checks.append(
+                _check(
+                    "state",
+                    "fail",
+                    f"{STATE_DIR} is a symbolic link or not a directory",
+                    "Remove the symbolic link or file and let Retrace create a normal state directory.",
+                )
+            )
+        elif not state_dir.is_dir():
             if fix:
                 ensure_state_gitignore(root)
                 if ignore.is_file():
@@ -143,6 +153,24 @@ def run_doctor(
                         "Run a task with `retrace run retrace.json`, use the desktop app, or pass `--fix`.",
                     )
                 )
+        elif (state_dir / RUNS_DIR).is_symlink():
+            checks.append(
+                _check(
+                    "state",
+                    "fail",
+                    f"{STATE_DIR}/{RUNS_DIR} is a symbolic link",
+                    "Remove the symbolic link so runs are stored inside this project only.",
+                )
+            )
+        elif ignore.is_symlink():
+            checks.append(
+                _check(
+                    "state",
+                    "warn",
+                    f"{STATE_DIR}/.gitignore is a symbolic link; Retrace will not write through it",
+                    "Remove the symbolic link if you want Retrace to manage .retrace/.gitignore.",
+                )
+            )
         else:
             try:
                 run_count = len(list_runs(root))

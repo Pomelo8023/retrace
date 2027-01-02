@@ -543,6 +543,13 @@ def cmd_prune(args: argparse.Namespace) -> int:
     )
     for run_id in result["removed"]:
         print(f"  - {run_id}")
+    cleaned_invalid = result.get("cleaned_invalid") or []
+    cleaned_backups = result.get("cleaned_backups") or []
+    if cleaned_invalid or cleaned_backups:
+        print(
+            f"Also cleaned {len(cleaned_invalid)} corrupt run folder(s) and "
+            f"{len(cleaned_backups)} backup folder(s)."
+        )
     return 0
 
 

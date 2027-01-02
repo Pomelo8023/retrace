@@ -232,7 +232,10 @@ def _find_step(steps: list[Any], ref: Any) -> dict[str, Any]:
             return matching[0]
         if not text.isdigit():
             raise RetraceError(f"step not found: {ref}")
-        position = int(text)
+        try:
+            position = int(text)
+        except ValueError as exc:
+            raise RetraceError(f"step not found: {ref}") from exc
     if 1 <= position <= len(steps):
         step = steps[position - 1]
         if isinstance(step, dict):
@@ -447,6 +450,10 @@ def install_mcp_config(default_project: Path, *, force: bool = False) -> Path:
     """Write/merge the project-level .mcp.json without touching other entries."""
     root = Path(default_project).expanduser().resolve()
     config_path = root / ".mcp.json"
+    if config_path.is_symlink():
+        raise RetraceError("refusing to write .mcp.json through a symbolic link")
+    if config_path.exists() and not config_path.is_file():
+        raise RetraceError(".mcp.json exists but is not a regular file")
     payload: dict[str, Any] = {}
     if config_path.exists():
         if not force:
@@ -455,7 +462,7 @@ def install_mcp_config(default_project: Path, *, force: bool = False) -> Path:
             )
         try:
             existing = json.loads(config_path.read_text(encoding="utf-8"))
-        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        except (OSError, UnicodeDecodeError, ValueError) as exc:
             raise RetraceError(f"existing .mcp.json is not valid JSON: {exc}") from exc
         if not isinstance(existing, dict):
             raise RetraceError("existing .mcp.json must contain a JSON object")
@@ -467,8 +474,12 @@ def install_mcp_config(default_project: Path, *, force: bool = False) -> Path:
         raise RetraceError("existing .mcp.json has a non-object mcpServers field")
     servers["retrace"] = build_mcp_server_config(root)
     payload["mcpServers"] = servers
+    temp = config_path.with_name(".mcp.json.tmp")
+    if temp.is_symlink():
+        raise RetraceError(
+            "refusing to write .mcp.json through a symbolic-link temp file"
+        )
     try:
-        temp = config_path.with_name(".mcp.json.tmp")
         temp.write_text(
             json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
             encoding="utf-8",
@@ -496,7 +507,7 @@ def serve(
             continue
         try:
             message = json.loads(line)
-        except json.JSONDecodeError as exc:
+        except ValueError as exc:
             response: dict[str, Any] | None = _error(
                 None, -32700, f"Parse error: {exc}"
             )

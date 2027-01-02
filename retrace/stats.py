@@ -9,11 +9,15 @@ from typing import Any
 from .core import STATE_DIR, RetraceError, list_runs, run_summary
 
 
-def _directory_size(root: Path) -> int:
+def directory_size(root: Path) -> int:
     total = 0
+    if root.is_symlink():
+        return total
     try:
         for path in root.rglob("*"):
             try:
+                if path.is_symlink():
+                    continue
                 if path.is_file():
                     total += path.stat().st_size
             except OSError:
@@ -23,13 +27,25 @@ def _directory_size(root: Path) -> int:
     return total
 
 
-def compute_stats(project_root: Path | str) -> dict[str, Any]:
-    """Compute read-only aggregate stats for a Retrace project."""
+def compute_stats(
+    project_root: Path | str,
+    *,
+    runs: list[dict[str, Any]] | None = None,
+    storage_bytes: int | None = None,
+) -> dict[str, Any]:
+    """Compute read-only aggregate stats for a Retrace project.
+
+    Callers that already loaded the run list (for example the desktop hub)
+    can pass it here to avoid parsing every ``run.json`` twice. Passing a
+    cached ``storage_bytes`` value similarly avoids walking the whole state
+    directory on every UI poll.
+    """
     root = Path(project_root).expanduser().resolve()
     if not root.is_dir():
         raise RetraceError(f"project directory not found: {root}")
 
-    runs = list_runs(root)
+    if runs is None:
+        runs = list_runs(root)
     by_status: dict[str, int] = {"passed": 0, "failed": 0, "running": 0}
     failed_steps: Counter[str] = Counter()
     total_step_time_ms = 0
@@ -60,7 +76,13 @@ def compute_stats(project_root: Path | str) -> dict[str, Any]:
         "pass_rate": round(passed / total_runs * 100, 1) if total_runs else 0.0,
         "total_steps": total_steps,
         "total_step_time_ms": total_step_time_ms,
-        "storage_bytes": _directory_size(root / STATE_DIR),
+        "storage_bytes": (
+            storage_bytes
+            if isinstance(storage_bytes, int)
+            and not isinstance(storage_bytes, bool)
+            and storage_bytes >= 0
+            else directory_size(root / STATE_DIR)
+        ),
         "failed_steps": [
             {"step": step, "count": count}
             for step, count in sorted(
@@ -71,4 +93,4 @@ def compute_stats(project_root: Path | str) -> dict[str, Any]:
     }
 
 
-__all__ = ["compute_stats"]
+__all__ = ["compute_stats", "directory_size"]

@@ -141,16 +141,27 @@ def watch_manifest(
     polls = 0
     while True:
         if first and run_immediately:
-            run = run_manifest(path)
-            results.append(run)
-            on_run(run, [])
-            if max_runs is not None and len(results) >= max_runs:
-                break
-            paths = watched_files(path, extra_paths)[1]
-            current = snapshot(paths)
+            try:
+                run = run_manifest(path)
+            except RetraceError as exc:
+                report_error(exc)
+            else:
+                results.append(run)
+                on_run(run, [])
+                if max_runs is not None and len(results) >= max_runs:
+                    break
+            try:
+                paths = watched_files(path, extra_paths)[1]
+            except RetraceError as exc:
+                report_error(exc)
+            else:
+                current = snapshot(paths)
         elif first:
-            paths = watched_files(path, extra_paths)[1]
-            current = snapshot(paths)
+            try:
+                paths = watched_files(path, extra_paths)[1]
+                current = snapshot(paths)
+            except RetraceError as exc:
+                report_error(exc)
         first = False
 
         if max_polls is not None and polls >= max_polls:
@@ -179,7 +190,13 @@ def watch_manifest(
         on_run(run, changed)
         if max_runs is not None and len(results) >= max_runs:
             break
-        paths = watched_files(path, extra_paths)[1]
+        try:
+            paths = watched_files(path, extra_paths)[1]
+        except RetraceError as exc:
+            # The manifest may have been edited while the run was executing;
+            # keep watching the old file list until it is valid again.
+            report_error(exc)
+            continue
         current = snapshot(paths)
     return results
 

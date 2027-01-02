@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Retrace · 本地运行记录器</title>
-<style>
+<style nonce="__RETRACE_NONCE__">
 :root{
   --bg:#050b13; --panel:rgba(13,25,39,.78); --line:rgba(255,255,255,.09);
   --text:#e9f1f6; --muted:#8da8b9; --dim:#658194; --accent:#22d3ee;
@@ -59,7 +59,7 @@ body::after{
 .status-meta{display:grid; grid-template-columns:repeat(3,1fr); gap:8px}
 .meta-box{border:1px solid rgba(255,255,255,.07); background:rgba(255,255,255,.03); border-radius:12px; padding:10px}
 .meta-box b{display:block; font-size:18px; font-weight:700}
-.meta-box small{display:block; color:var(--dim); font-size:11px; margin-top:3px}
+.meta-box small{display:block; color:var(--dim); font-size:12px; margin-top:3px}
 .path-line{font-family:"SFMono-Regular",Consolas,"Liberation Mono",Menlo,monospace; font-size:11px; color:#7894a7; word-break:break-all; line-height:1.6}
 .grid{display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:18px}
 .card{
@@ -109,6 +109,13 @@ body::after{
 .phone-box{border:1px solid rgba(255,255,255,.09); background:rgba(3,10,18,.42); border-radius:14px; padding:14px; margin-bottom:14px}
 .phone-url{font-family:"SFMono-Regular",Consolas,"Liberation Mono",Menlo,monospace; font-size:12.5px; color:#bfe7ee; word-break:break-all; line-height:1.55; margin-bottom:12px}
 .phone-url.off{color:var(--dim)}
+.phone-pick{display:block; margin:0 0 12px !important}
+.phone-pick[hidden]{display:none!important}
+.card .phone-pick select{display:block; width:100%; margin-top:7px; padding:9px 10px; border-radius:10px; border:1px solid rgba(255,255,255,.11); background:rgba(3,10,18,.6); color:var(--text); font:inherit; font-size:12.5px; outline:none}
+.card .phone-pick select:focus{border-color:rgba(34,211,238,.55); box-shadow:0 0 0 3px rgba(34,211,238,.1)}
+.phone-hint{margin:0 0 12px; font-size:12px; color:#c8ab74; line-height:1.6}
+.phone-hint[hidden]{display:none}
+#lanMsg:empty{display:none}
 .steps{margin:0 0 12px; padding-left:19px; color:#a9c2d1; font-size:12.5px; line-height:1.9}
 .note{margin:0 !important; font-size:12px !important; color:#c8ab74 !important; line-height:1.65 !important}
 .onboard{display:flex; align-items:center; gap:16px; flex-wrap:wrap; margin:0 0 18px; padding:16px 18px; border-radius:18px; border:1px solid rgba(34,211,238,.24); background:linear-gradient(120deg,rgba(34,211,238,.11),rgba(167,139,250,.07)); box-shadow:0 14px 36px rgba(0,0,0,.18), inset 0 1px 0 rgba(255,255,255,.05)}
@@ -135,6 +142,13 @@ body::after{
 .filter-chip:focus-visible{outline:2px solid rgba(34,211,238,.78); outline-offset:2px}
 .recent-count{color:var(--dim); font-size:12px; white-space:nowrap; margin-left:auto}
 .recent-list{display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; max-height:560px; overflow-y:auto; padding-right:2px}
+.verify-panel{margin:0 0 12px; padding:14px 16px; border-radius:14px; border:1px solid rgba(251,113,133,.32); background:rgba(251,113,133,.08)}
+.verify-panel[hidden]{display:none}
+.verify-head{display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap}
+.verify-head strong{font-size:13px; color:#ffd0d8; word-break:break-all}
+.verify-actions{display:flex; gap:6px; flex-wrap:wrap}
+.verify-list{margin:10px 0 0; padding-left:18px; max-height:180px; overflow-y:auto; color:#ffd0d8; font-size:12.5px; line-height:1.8; word-break:break-word}
+.verify-list:empty{display:none}
 .recent-entry{display:flex; align-items:stretch; gap:8px; min-width:0}
 .recent-entry.selected .recent-item{border-color:rgba(34,211,238,.55); background:rgba(34,211,238,.09)}
 .recent-entry .recent-item{flex:1; min-width:0}
@@ -147,7 +161,7 @@ body::after{
 .recent-dot.running{background:var(--amber);box-shadow:0 0 0 4px rgba(245,158,11,.12)}
 .recent-main{min-width:0;flex:1}
 .recent-title{display:block;font-size:13.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.recent-meta{display:block;color:var(--dim);font-size:11.5px;margin-top:3px}
+.recent-meta{display:block;color:var(--dim);font-size:12px;margin-top:3px}
 .recent-state{font-size:11.5px;padding:4px 8px;border-radius:999px;border:1px solid rgba(255,255,255,.1);color:#9db6c7;white-space:nowrap}
 .recent-state.passed{color:#7ee7b8;border-color:rgba(52,211,153,.3);background:rgba(52,211,153,.1)}
 .recent-state.failed{color:#ffb3c1;border-color:rgba(251,113,133,.3);background:rgba(251,113,133,.1)}
@@ -171,6 +185,27 @@ footer a:hover{text-decoration:underline}
   .wrap{padding:20px 16px 36px}
   .top{margin-bottom:24px}
   .hero h1{letter-spacing:-.8px}
+}
+@media (max-width:600px){
+  .top{gap:14px}
+  .top-right{width:100%; gap:8px}
+  .top-right .pill{flex:1 1 100%; justify-content:center}
+  .top-right .btn{flex:1 1 0; min-width:0; padding:9px 10px; font-size:12px}
+  .status-meta{gap:6px}
+  .meta-box{padding:10px 8px}
+  .meta-box b{font-size:17px}
+  .recent-head{gap:10px}
+  .recent-actions{width:100%; margin-left:0}
+  .recent-actions .btn{flex:1 1 auto}
+  .recent-entry{flex-direction:column; gap:6px}
+  .recent-tools{flex-direction:row; width:100%; justify-content:stretch; gap:6px}
+  .recent-tools .btn{flex:1 1 0; min-height:34px; padding:8px 6px; font-size:12px}
+  .recent-item{padding:12px 13px}
+  .recent-title{font-size:14px}
+  .recent-state{font-size:12px}
+  .card{padding:20px 18px}
+  .card h2{font-size:20px}
+  .phone-url{font-size:12px}
 }
 [hidden]{display:none!important}
 </style>
@@ -287,20 +322,25 @@ footer a:hover{text-decoration:underline}
     <article class="card" id="phoneCard">
       <div class="card-top"><span class="num">04</span><span class="tag" id="lanTag">未开启</span></div>
       <h2>手机上也看一眼</h2>
-      <p>手机和电脑连同一个 Wi-Fi，在手机浏览器打开下面的地址就行：只读、不装 App、不需要登录。</p>
+      <p>手机和电脑连同一个 Wi-Fi，在手机浏览器打开下面的链接就行：只读、不装 App，链接自带本次访问令牌。</p>
       <div class="phone-box">
         <div class="phone-url off" id="lanUrl">点击下方按钮后显示手机链接</div>
+        <label class="phone-pick" id="lanPick" hidden>手机用哪个地址打开（检测到多个网络地址时可选）
+          <select id="lanAddress" aria-label="选择手机访问的局域网地址"></select>
+        </label>
+        <div class="phone-hint" id="lanHint" hidden></div>
         <div class="row">
           <button class="btn ghost small" id="copyLan" type="button" disabled>复制链接</button>
           <button class="btn primary small" id="toggleLan" type="button">开启手机访问</button>
         </div>
+        <div class="form-msg" id="lanMsg" role="status" aria-live="polite"></div>
       </div>
       <ol class="steps">
         <li>确认手机和电脑连接同一个 Wi-Fi</li>
-        <li>点击“开启手机访问”，复制上面的链接</li>
-        <li>在手机浏览器里粘贴并打开</li>
+        <li>点击“开启手机访问”，复制上面的带令牌链接</li>
+        <li>在手机浏览器里粘贴并打开（链接等同于临时密码，不要转发）</li>
       </ol>
-      <p class="note">提示：只读页面，同一 Wi-Fi 下拿到链接的设备都能查看运行日志；请只在可信网络开启，用完可点“关闭”。</p>
+      <p class="note">提示：只读页面，带令牌的链接等同于临时密码；同一 Wi-Fi 下拿到最新链接的可信设备都能查看运行日志。请只在可信网络开启，用完可点“关闭”。</p>
     </article>
     <article class="card recent-card" id="recentCard">
       <div class="card-top"><span class="num">05</span><span class="tag green">点一下直接打开</span></div>
@@ -328,6 +368,17 @@ footer a:hover{text-decoration:underline}
         <span class="recent-count" id="recentCount"></span>
       </div>
       <div class="form-msg" id="recentMsg" role="status" aria-live="polite"></div>
+      <div class="verify-panel" id="verifyPanel" hidden>
+        <div class="verify-head">
+          <strong id="verifyTitle">完整性校验结果</strong>
+          <div class="verify-actions">
+            <button class="btn ghost small" id="copyVerify" type="button">复制问题摘要</button>
+            <button class="btn ghost small" id="closeVerify" type="button">收起</button>
+          </div>
+        </div>
+        <ul class="verify-list" id="verifyList"></ul>
+        <div class="form-msg" id="verifyCopyMsg" role="status" aria-live="polite"></div>
+      </div>
       <div class="recent-list" id="recentRuns" aria-live="polite">
         <div class="recent-empty">正在读取最近的运行记录…</div>
       </div>
@@ -340,9 +391,9 @@ footer a:hover{text-decoration:underline}
   </footer>
 </div>
 
-<script>
+<script nonce="__RETRACE_NONCE__">
 const TOKEN = "__RETRACE_TOKEN__";
-const appState = { data: null, busy: false, selectedRuns: [], filterStatus: "all", filterQuery: "" };
+const appState = { data: null, busy: false, selectedRuns: [], filterStatus: "all", filterQuery: "", verifyReport: null };
 const $ = (id) => document.getElementById(id);
 
 async function api(path, payload, method = "GET") {
@@ -422,6 +473,7 @@ function recentRunsHTML(runs) {
       </a>
       <span class="recent-tools">
         <button class="btn ghost small" type="button" data-report-run="${id}" title="下载这次运行的中文离线 HTML 报告">导出报告</button>
+        <button class="btn ghost small" type="button" data-verify-run="${id}" title="检查这次运行的文件哈希、日志和内容封条是否完整">校验完整性</button>
         <button class="btn ${selected ? "primary" : "ghost"} small" type="button" data-compare-run="${id}" aria-pressed="${selected ? "true" : "false"}" title="选择两次运行后可导出离线对比报告">${selected ? "已选对比" : "加入对比"}</button>
       </span>
     </div>`;
@@ -451,7 +503,15 @@ function escapeHTML(value) {
   return String(value).replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[char]));
 }
 
+function lanOptionLabel(item) {
+  const address = String(item.address || "");
+  if (item.kind === "link_local") return address + "（链路本地，可能不可用）";
+  if (item.kind === "other") return address + "（其他网络地址）";
+  return address + "（局域网）";
+}
+
 function applyState(data) {
+  if (appState.verifyReport) hideVerifyPanel();
   appState.data = data;
   $("projectName").textContent = data.project_name || "当前项目";
   $("projectPath").textContent = data.project || "";
@@ -486,6 +546,9 @@ function applyState(data) {
   const url = $("lanUrl");
   const copy = $("copyLan");
   const toggle = $("toggleLan");
+  const lanPickEl = $("lanPick");
+  const lanSelectEl = $("lanAddress");
+  const lanHintEl = $("lanHint");
   if (data.lan_enabled) {
     tag.textContent = "已开启";
     tag.className = "tag on";
@@ -498,6 +561,32 @@ function applyState(data) {
       url.textContent = "已开启，但没有检测到局域网地址；请确认电脑已连接 Wi-Fi / 局域网";
       url.className = "phone-url off";
     }
+    const urls = Array.isArray(data.lan_urls) ? data.lan_urls : [];
+    if (lanPickEl && lanSelectEl) {
+      if (urls.length > 1) {
+        lanPickEl.hidden = false;
+        lanSelectEl.replaceChildren();
+        urls.forEach((item) => {
+          if (!item || typeof item.address !== "string") return;
+          const option = document.createElement("option");
+          option.value = item.address;
+          option.textContent = lanOptionLabel(item);
+          if (item.selected || item.address === data.lan_address) option.selected = true;
+          lanSelectEl.appendChild(option);
+        });
+        lanSelectEl.disabled = false;
+      } else {
+        lanPickEl.hidden = true;
+        lanSelectEl.replaceChildren();
+      }
+    }
+    if (lanHintEl) {
+      const onlyLinkLocal = urls.length > 0 && urls.every((item) => item.kind === "link_local");
+      lanHintEl.hidden = !onlyLinkLocal;
+      lanHintEl.textContent = onlyLinkLocal
+        ? "当前只检测到链路本地地址（169.254 开头），手机很可能连不上。请确认电脑已连接 Wi-Fi 或手机热点后，再关闭并重新开启手机访问。"
+        : "";
+    }
   } else {
     tag.textContent = "未开启";
     tag.className = "tag";
@@ -505,6 +594,12 @@ function applyState(data) {
     copy.disabled = true;
     url.textContent = "点击下方按钮后显示手机链接";
     url.className = "phone-url off";
+    if (lanPickEl) lanPickEl.hidden = true;
+    if (lanSelectEl) lanSelectEl.replaceChildren();
+    if (lanHintEl) {
+      lanHintEl.hidden = true;
+      lanHintEl.textContent = "";
+    }
   }
 }
 
@@ -519,6 +614,120 @@ function updateCompareControls() {
 function parseDownloadName(disposition, fallback) {
   const match = /filename="([^"]+)"/i.exec(disposition || "");
   return match ? match[1] : fallback;
+}
+
+function describeVerifyIssue(issue) {
+  const reason = String((issue && issue.reason) || "");
+  const labels = {
+    log_changed: "日志内容被改动",
+    manifest_changed: "manifest 被改动",
+    changed: "文件内容被改动",
+    missing: "文件缺失",
+    seal_mismatch: "文件与内容封条不一致",
+    seal_missing_file: "封条中的文件缺失",
+    seal_unexpected_file: "运行目录多出文件",
+    seal_unsafe_path: "封条包含不安全路径",
+    unsafe_path: "文件路径异常",
+    invalid_seal: "内容封条损坏",
+    seal_unreadable: "封条文件无法读取",
+    unreadable: "文件无法读取",
+    invalid_record: "运行记录无效",
+  };
+  const label = labels[reason] || reason || "未知问题";
+  const path = issue && issue.path ? "（" + String(issue.path) + "）" : "";
+  return label + path;
+}
+
+function hideVerifyPanel() {
+  appState.verifyReport = null;
+  const panel = $("verifyPanel");
+  const list = $("verifyList");
+  const copyMsg = $("verifyCopyMsg");
+  if (panel) panel.hidden = true;
+  if (list) list.innerHTML = "";
+  if (copyMsg) { copyMsg.textContent = ""; copyMsg.className = "form-msg"; }
+}
+
+function showVerifyResult(runId, issues) {
+  appState.verifyReport = { runId, issues: issues.map(describeVerifyIssue) };
+  $("verifyTitle").textContent = "完整性校验异常 · " + runId + "（" + issues.length + " 项）";
+  const list = $("verifyList");
+  list.innerHTML = "";
+  issues.forEach((issue) => {
+    const item = document.createElement("li");
+    item.textContent = describeVerifyIssue(issue);
+    list.appendChild(item);
+  });
+  $("verifyCopyMsg").textContent = "";
+  $("verifyCopyMsg").className = "form-msg";
+  $("verifyPanel").hidden = false;
+}
+
+async function copyVerifySummary() {
+  const report = appState.verifyReport;
+  if (!report) return;
+  const project = appState.data && appState.data.project ? appState.data.project : "";
+  const text = [
+    "Retrace 完整性校验问题摘要",
+    "项目：" + project,
+    "运行：" + report.runId,
+    "问题数：" + report.issues.length,
+    ...report.issues.map((item) => " - " + item),
+  ].join("\n");
+  let ok = false;
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      await navigator.clipboard.writeText(text);
+      ok = true;
+    }
+  } catch (error) { /* fall back below */ }
+  if (!ok) {
+    const area = document.createElement("textarea");
+    area.value = text;
+    area.setAttribute("readonly", "");
+    area.style.position = "fixed";
+    area.style.opacity = "0";
+    document.body.appendChild(area);
+    area.select();
+    try { ok = document.execCommand("copy"); } catch (error) { ok = false; }
+    area.remove();
+  }
+  setMsg("verifyCopyMsg", ok ? "问题摘要已复制到剪贴板。" : "复制失败，请手动选择上方问题列表。", ok ? "ok" : "error");
+}
+
+async function verifyRecentRun(button, runId) {
+  if (!runId || button.disabled) return;
+  const original = button.textContent;
+  hideVerifyPanel();
+  button.disabled = true;
+  button.textContent = "校验中…";
+  setMsg("recentMsg", "正在校验运行 " + runId + " 的完整性…");
+  try {
+    const result = await api("/api/verify", { run: runId }, "POST");
+    const issues = Array.isArray(result.issues) ? result.issues : [];
+    if (result.ok) {
+      const files = Number(result.files_checked || 0);
+      const logs = Number(result.logs_checked || 0);
+      const seal = result.sealed ? "，内容封条已核验" : "，旧记录暂无封条";
+      setMsg("recentMsg", "校验通过：" + runId + " 完整一致（" + files + " 个输入输出文件，" + logs + " 个日志" + seal + "）。", "ok");
+      button.textContent = "校验通过 ✓";
+    } else {
+      const shown = issues.slice(0, 3).map(describeVerifyIssue).join("；");
+      const extra = issues.length > 3 ? " 等共 " + issues.length + " 项异常" : "";
+      const detail = (shown || "未知问题") + extra;
+      setMsg("recentMsg", "校验发现问题：" + runId + " —— " + detail + "。详情已展开在下方。", "error");
+      showVerifyResult(runId, issues);
+      button.textContent = "校验异常";
+    }
+    setTimeout(() => {
+      button.textContent = original;
+      button.disabled = false;
+    }, 1800);
+  } catch (error) {
+    setMsg("recentMsg", "校验失败：" + error.message, "error");
+    button.textContent = original;
+    button.disabled = false;
+  }
 }
 
 async function downloadReport(runId, compareId) {
@@ -578,10 +787,21 @@ function toggleCompareSelection(runId) {
   setMsg("recentMsg", count === 0 ? "" : count === 1 ? "已选 1 次运行，再选另一次即可导出对比报告。" : "已选 2 次运行，点「导出对比报告」即可下载。");
 }
 
+$("copyVerify").addEventListener("click", copyVerifySummary);
+$("closeVerify").addEventListener("click", () => {
+  hideVerifyPanel();
+  setMsg("recentMsg", "");
+});
+
 $("recentRuns").addEventListener("click", (event) => {
   const reportButton = event.target.closest("[data-report-run]");
   if (reportButton) {
     downloadReport(reportButton.getAttribute("data-report-run"));
+    return;
+  }
+  const verifyButton = event.target.closest("[data-verify-run]");
+  if (verifyButton) {
+    verifyRecentRun(verifyButton, verifyButton.getAttribute("data-verify-run"));
     return;
   }
   const compareButton = event.target.closest("[data-compare-run]");
@@ -814,6 +1034,7 @@ $("toggleLan").addEventListener("click", async () => {
   if (!appState.data) return;
   const enable = !appState.data.lan_enabled;
   $("toggleLan").disabled = true;
+  setMsg("lanMsg", "");
   try {
     const data = await api("/api/lan", { enabled: enable }, "POST");
     applyState(data.state);
@@ -821,9 +1042,27 @@ $("toggleLan").addEventListener("click", async () => {
       try { await navigator.clipboard.writeText(data.state.lan_url); } catch (error) { /* ignore */ }
     }
   } catch (error) {
-    setMsg("taskMsg", error.message, "error");
+    setMsg("lanMsg", error.message, "error");
   } finally {
     $("toggleLan").disabled = false;
+  }
+});
+
+$("lanAddress").addEventListener("change", async () => {
+  const select = $("lanAddress");
+  const address = select.value;
+  if (!address || !appState.data || !appState.data.lan_enabled) return;
+  select.disabled = true;
+  setMsg("lanMsg", "正在切换手机访问地址…");
+  try {
+    const data = await api("/api/lan", { enabled: true, address }, "POST");
+    applyState(data.state);
+    setMsg("lanMsg", "已切换地址，请复制上方的新链接再发给手机。", "ok");
+  } catch (error) {
+    setMsg("lanMsg", "切换地址失败：" + error.message, "error");
+    if (appState.data) applyState(appState.data);
+  } finally {
+    select.disabled = false;
   }
 });
 

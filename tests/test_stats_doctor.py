@@ -1,5 +1,6 @@
 import io
 import json
+import os
 import shlex
 import socket
 import sys
@@ -203,3 +204,42 @@ class RetraceStatsDoctorTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DoctorSymlinkTests(unittest.TestCase):
+    def test_symlinked_state_reports_failure_and_writes_nothing_outside(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            project = root / "project"
+            project.mkdir()
+            outside = root / "outside"
+            outside.mkdir()
+            os.symlink(outside, project / ".retrace")
+            report = run_doctor(project, fix=True)
+            state = next(c for c in report["checks"] if c["name"] == "state")
+            self.assertEqual(state["status"], "fail")
+            self.assertFalse(report["ok"])
+            self.assertEqual(list(outside.iterdir()), [])
+
+            project2 = root / "project2"
+            project2.mkdir()
+            state_dir = project2 / ".retrace"
+            state_dir.mkdir()
+            os.symlink(outside, state_dir / "runs")
+            report2 = run_doctor(project2, fix=True)
+            state2 = next(c for c in report2["checks"] if c["name"] == "state")
+            self.assertEqual(state2["status"], "fail")
+            self.assertEqual(list(outside.iterdir()), [])
+
+            project3 = root / "project3"
+            project3.mkdir()
+            state3 = project3 / ".retrace"
+            state3.mkdir()
+            target = root / "outside-gitignore"
+            target.write_text("keep", encoding="utf-8")
+            os.symlink(target, state3 / ".gitignore")
+            report3 = run_doctor(project3, fix=True)
+            state_check = next(c for c in report3["checks"] if c["name"] == "state")
+            self.assertEqual(state_check["status"], "warn")
+            self.assertIn("symbolic link", state_check["message"])
+            self.assertEqual(target.read_text(encoding="utf-8"), "keep")

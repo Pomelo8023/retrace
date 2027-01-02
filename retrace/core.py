@@ -27,11 +27,14 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 SCHEMA_VERSION = 1
-RETRACE_VERSION = "0.10.0"
+RETRACE_VERSION = "0.11.0"
 STATE_DIR = ".retrace"
 RUNS_DIR = "runs"
 RUN_FILE = "run.json"
 MANIFEST_FILE = "retrace.json"
+SEAL_FILE = ".seal.json"
+MAX_RUN_STEPS = 10_000
+MAX_ARTIFACT_RECORDS = 10_000
 
 _STEP_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 _RUN_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
@@ -69,6 +72,8 @@ def write_json(path: Path, data: dict[str, Any]) -> None:
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         tmp = path.with_suffix(path.suffix + ".tmp")
+        if tmp.is_symlink():
+            raise RetraceError(f"refusing to write through a symbolic link: {tmp}")
         tmp.write_text(
             json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
         )
@@ -226,7 +231,7 @@ def load_manifest(manifest_path: Path) -> tuple[Path, dict[str, Any]]:
         raise RetraceError(f"cannot read manifest: {manifest_path} ({exc})") from exc
     try:
         data = json.loads(text)
-    except json.JSONDecodeError as exc:
+    except ValueError as exc:
         raise RetraceError(f"manifest is not valid JSON: {exc}") from exc
     validate_manifest(data)
     return manifest_path.parent, data
@@ -307,6 +312,21 @@ def _terminate_process(proc: subprocess.Popen) -> None:
         except OSError:
             pass
     else:
+        # ``cmd.exe`` does not forward termination to its children. Killing
+        # only the shell leaves timed-out commands running in the background,
+        # so ask Windows to terminate the whole process tree first.
+        try:
+            subprocess.run(
+                ["taskkill", "/F", "/T", "/PID", str(proc.pid)],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=10,
+                check=False,
+                **_hidden_windows_flags(),
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            pass
         try:
             proc.kill()
         except OSError:
@@ -411,8 +431,15 @@ def _run_command(
 
     try:
         stdout_handle = stdout_path.open("wb")
+    except OSError as exc:
+        return None, f"failed to start command: {exc}"
+    try:
         stderr_handle = stderr_path.open("wb")
     except OSError as exc:
+        try:
+            stdout_handle.close()
+        except OSError:
+            pass
         return None, f"failed to start command: {exc}"
 
     proc: subprocess.Popen[bytes] | None = None
@@ -485,13 +512,12 @@ def _run_command(
                         pass
             for thread in threads:
                 thread.join(timeout=2)
-        if not any(thread.is_alive() for thread in threads):
+        # Always release our file handles. If a pump thread is still blocked
+        # on a broken pipe, closing the handle makes that thread fail fast
+        # instead of leaking descriptors (which matters on Windows).
+        for handle in (stdout_handle, stderr_handle):
             try:
-                stdout_handle.close()
-            except OSError:
-                pass
-            try:
-                stderr_handle.close()
+                handle.close()
             except OSError:
                 pass
 
@@ -554,9 +580,13 @@ def _run_command_unredacted(
 def ensure_state_gitignore(project_root: Path | str) -> None:
     """Keep local run logs out of Git by default; best effort and never overwrites."""
     state_dir = Path(project_root) / STATE_DIR
+    if state_dir.is_symlink() or (state_dir.exists() and not state_dir.is_dir()):
+        return
+    ignore = state_dir / ".gitignore"
+    if ignore.is_symlink():
+        return
     try:
         state_dir.mkdir(parents=True, exist_ok=True)
-        ignore = state_dir / ".gitignore"
         if not ignore.exists():
             ignore.write_text(
                 "# Retrace run logs can contain sensitive output; keep them local.\n*\n!.gitignore\n",
@@ -632,15 +662,15 @@ def run_manifest(
     if reason_text is not None:
         reason_text = redact_text(reason_text, rules)
 
+    run_root_path = runs_root(project_root)
     ensure_state_gitignore(project_root)
-    runs_root = project_root / STATE_DIR / RUNS_DIR
     try:
-        runs_root.mkdir(parents=True, exist_ok=True)
+        run_root_path.mkdir(parents=True, exist_ok=True)
 
         run_id = new_run_id()
-        while (runs_root / run_id).exists():
+        while (run_root_path / run_id).exists():
             run_id = new_run_id()
-        run_dir = runs_root / run_id
+        run_dir = run_root_path / run_id
         steps_dir = run_dir / "steps"
         steps_dir.mkdir(parents=True)
 
@@ -648,6 +678,7 @@ def run_manifest(
         redact_manifest_file(
             run_dir / "manifest.json", rules, redact_patterns=patterns or None
         )
+        manifest_sha256 = sha256_file(run_dir / "manifest.json")
     except OSError as exc:
         raise RetraceError(f"cannot prepare run directory: {exc}") from exc
 
@@ -664,6 +695,7 @@ def run_manifest(
         "environment": redact_structure(
             environment_summary(project_root, manifest), rules
         ),
+        "manifest_sha256": manifest_sha256,
         "steps": [],
     }
     if stored_labels:
@@ -681,123 +713,290 @@ def run_manifest(
     run_path = run_dir / RUN_FILE
     write_json(run_path, run)
 
-    for index, step in enumerate(manifest["steps"]):
-        if index < start_at:
-            continue
-        step_id = step["id"]
-        step_dir = steps_dir / f"{index:02d}-{step_id}"
-        stdout_path = step_dir / "stdout.log"
-        stderr_path = step_dir / "stderr.log"
-        try:
-            step_dir.mkdir(parents=True, exist_ok=True)
-            stdout_path.touch()
-            stderr_path.touch()
-        except OSError as exc:
-            raise RetraceError(f"cannot prepare step {step_id!r}: {exc}") from exc
+    try:
+        for index, step in enumerate(manifest["steps"]):
+            if index < start_at:
+                continue
+            step_id = step["id"]
+            step_dir = steps_dir / f"{index:02d}-{step_id}"
+            stdout_path = step_dir / "stdout.log"
+            stderr_path = step_dir / "stderr.log"
+            try:
+                step_dir.mkdir(parents=True, exist_ok=True)
+                stdout_path.touch()
+                stderr_path.touch()
+            except OSError as exc:
+                raise RetraceError(f"cannot prepare step {step_id!r}: {exc}") from exc
 
-        started_at = utc_now()
-        started_clock = time.monotonic()
-        exit_code: int | None = None
-        error: str | None = None
-        status = "failed"
-        input_records: list[dict[str, Any]] = []
-        output_records: list[dict[str, Any]] = []
-        missing_outputs: list[str] = []
+            started_at = utc_now()
+            started_clock = time.monotonic()
+            exit_code: int | None = None
+            error: str | None = None
+            status = "failed"
+            input_records: list[dict[str, Any]] = []
+            output_records: list[dict[str, Any]] = []
+            missing_outputs: list[str] = []
 
-        try:
-            input_records, missing_inputs = collect_inputs(project_root, step)
-            if missing_inputs:
-                error = "input not found: " + ", ".join(missing_inputs)
-                if capture_logs:
-                    stderr_path.write_text(
-                        redact_text(error + "\n", rules), encoding="utf-8"
-                    )
-            else:
-                cwd = resolve_under(project_root, step.get("cwd", "."))
-                if not cwd.is_dir():
-                    error = f"working directory not found: {step.get('cwd', '.')}"
+            try:
+                input_records, missing_inputs = collect_inputs(project_root, step)
+                if missing_inputs:
+                    error = "input not found: " + ", ".join(missing_inputs)
                     if capture_logs:
                         stderr_path.write_text(
                             redact_text(error + "\n", rules), encoding="utf-8"
                         )
                 else:
-                    timeout = step.get("timeout_seconds")
-                    exit_code, error = _run_command(
-                        step["run"],
-                        cwd,
-                        stdout_path,
-                        stderr_path,
-                        timeout,
-                        capture_logs=capture_logs,
-                        rules=rules,
+                    cwd = resolve_under(project_root, step.get("cwd", "."))
+                    if not cwd.is_dir():
+                        error = f"working directory not found: {step.get('cwd', '.')}"
+                        if capture_logs:
+                            stderr_path.write_text(
+                                redact_text(error + "\n", rules), encoding="utf-8"
+                            )
+                    else:
+                        timeout = step.get("timeout_seconds")
+                        exit_code, error = _run_command(
+                            step["run"],
+                            cwd,
+                            stdout_path,
+                            stderr_path,
+                            timeout,
+                            capture_logs=capture_logs,
+                            rules=rules,
+                        )
+                        if error is None and exit_code != 0:
+                            error = f"command exited with code {exit_code}"
+
+                    output_records, missing_outputs = collect_outputs(
+                        project_root, step
                     )
-                    if error is None and exit_code != 0:
-                        error = f"command exited with code {exit_code}"
-
-                output_records, missing_outputs = collect_outputs(project_root, step)
-                if error is None:
-                    status = "passed"
-        except RetraceError as exc:
-            error = f"{error}; {exc}" if error else str(exc)
-            if capture_logs and stderr_path.stat().st_size == 0:
-                stderr_path.write_text(
-                    redact_text(error + "\n", rules), encoding="utf-8"
-                )
-            status = "failed"
-
-        if capture_logs:
-            try:
-                redact_file(stdout_path, rules)
-                redact_file(stderr_path, rules)
+                    if error is None:
+                        status = "passed"
             except RetraceError as exc:
                 error = f"{error}; {exc}" if error else str(exc)
+                if capture_logs and stderr_path.stat().st_size == 0:
+                    stderr_path.write_text(
+                        redact_text(error + "\n", rules), encoding="utf-8"
+                    )
                 status = "failed"
-        duration_ms = int((time.monotonic() - started_clock) * 1000)
-        if error is not None:
-            error = redact_text(error, rules)
-        step_record: dict[str, Any] = {
-            "id": step_id,
-            "index": index,
-            "command": redact_text(step["run"], rules),
-            "cwd": redact_text(str(step.get("cwd", ".")), rules),
-            "started_at": started_at,
-            "ended_at": utc_now(),
-            "duration_ms": duration_ms,
-            "status": status,
-            "exit_code": exit_code,
-            "error": error,
-            "stdout_path": stdout_path.relative_to(run_dir).as_posix(),
-            "stderr_path": stderr_path.relative_to(run_dir).as_posix(),
-            "inputs": redact_structure(input_records, rules),
-            "outputs": redact_structure(output_records, rules),
-            "missing_outputs": [
-                redact_text(str(item), rules) for item in missing_outputs
-            ],
-        }
-        if not capture_logs:
-            step_record["logs_recorded"] = False
-        write_json(step_dir / "meta.json", step_record)
-        run["steps"].append(step_record)
-        if status == "failed":
-            run["failed_step"] = step_id
-            run["status"] = "failed"
+
+            if capture_logs:
+                try:
+                    redact_file(stdout_path, rules)
+                    redact_file(stderr_path, rules)
+                except RetraceError as exc:
+                    error = f"{error}; {exc}" if error else str(exc)
+                    status = "failed"
+            log_meta: dict[str, Any] = {}
+            for stream, log_path in (
+                ("stdout", stdout_path),
+                ("stderr", stderr_path),
+            ):
+                try:
+                    log_meta[f"{stream}_size"] = log_path.stat().st_size
+                    log_meta[f"{stream}_sha256"] = sha256_file(log_path)
+                except (OSError, RetraceError) as exc:
+                    detail = f"cannot hash {stream} log: {exc}"
+                    error = f"{error}; {detail}" if error else detail
+                    status = "failed"
+            duration_ms = int((time.monotonic() - started_clock) * 1000)
+            if error is not None:
+                error = redact_text(error, rules)
+            step_record: dict[str, Any] = {
+                "id": step_id,
+                "index": index,
+                "command": redact_text(step["run"], rules),
+                "cwd": redact_text(str(step.get("cwd", ".")), rules),
+                "started_at": started_at,
+                "ended_at": utc_now(),
+                "duration_ms": duration_ms,
+                "status": status,
+                "exit_code": exit_code,
+                "error": error,
+                "stdout_path": stdout_path.relative_to(run_dir).as_posix(),
+                "stderr_path": stderr_path.relative_to(run_dir).as_posix(),
+                **log_meta,
+                "inputs": redact_structure(input_records, rules),
+                "outputs": redact_structure(output_records, rules),
+                "missing_outputs": [
+                    redact_text(str(item), rules) for item in missing_outputs
+                ],
+            }
+            if not capture_logs:
+                step_record["logs_recorded"] = False
+            write_json(step_dir / "meta.json", step_record)
+            run["steps"].append(step_record)
+            if status == "failed":
+                run["failed_step"] = step_id
+                run["status"] = "failed"
+            write_json(run_path, run)
+
+            if status == "failed":
+                break
+
+        run["ended_at"] = utc_now()
+        if run["status"] != "failed":
+            run["status"] = "passed"
         write_json(run_path, run)
-
-        if status == "failed":
-            break
-
-    run["ended_at"] = utc_now()
-    if run["status"] != "failed":
-        run["status"] = "passed"
-    write_json(run_path, run)
+    except BaseException as exc:
+        run["status"] = "failed"
+        run["ended_at"] = utc_now()
+        run["error"] = f"run aborted: {exc}"
+        try:
+            write_json(run_path, run)
+        except RetraceError:
+            pass
+        if isinstance(exc, RetraceError):
+            raise
+        if isinstance(exc, Exception):
+            raise RetraceError(f"run failed: {exc}") from exc
+        raise
+    try:
+        write_run_seal(run_dir)
+    except RetraceError:
+        pass
     return run
 
 
 def runs_root(project_root: Path | str) -> Path:
-    return Path(project_root).resolve() / STATE_DIR / RUNS_DIR
+    root = Path(project_root).resolve()
+    state_dir = root / STATE_DIR
+    run_root_path = state_dir / RUNS_DIR
+    if state_dir.is_symlink():
+        raise RetraceError(
+            f"project state directory must not be a symbolic link: {state_dir}"
+        )
+    if run_root_path.is_symlink():
+        raise RetraceError(
+            f"project runs directory must not be a symbolic link: {run_root_path}"
+        )
+    return run_root_path
+
+
+def _safe_run_relative(run_dir: Path, relative: Any) -> Path | None:
+    if not isinstance(relative, str) or not relative:
+        return None
+    root = run_dir.resolve()
+    try:
+        candidate = (root / relative).resolve()
+        candidate.relative_to(root)
+    except (OSError, ValueError):
+        return None
+    if candidate.is_symlink() or not candidate.is_file():
+        return None
+    return candidate
+
+
+def write_run_seal(run_dir: Path) -> Path:
+    """Write a content seal for every file in a run directory.
+
+    The seal is an internal consistency record, not a cryptographic
+    signature: someone who can rewrite both files and the seal can forge it.
+    It still catches accidental edits, partial copies and mixed archives.
+    """
+    root = Path(run_dir).resolve()
+    seal_path = root / SEAL_FILE
+    seal_tmp = seal_path.with_suffix(seal_path.suffix + ".tmp")
+    try:
+        seal_tmp.unlink(missing_ok=True)
+    except OSError:
+        pass
+    files: dict[str, dict[str, Any]] = {}
+    for path in sorted(root.rglob("*")):
+        if path == seal_path:
+            continue
+        if path.is_symlink():
+            raise RetraceError(
+                f"run contains a symbolic link; refusing to seal: {path.name}"
+            )
+        if not path.is_file():
+            continue
+        relative = path.relative_to(root).as_posix()
+        try:
+            size = path.stat().st_size
+        except OSError as exc:
+            raise RetraceError(f"cannot stat {relative}: {exc}") from exc
+        files[relative] = {"size": size, "sha256": sha256_file(path)}
+    payload = {
+        "schema_version": 1,
+        "algorithm": "sha256",
+        "generated_at": utc_now(),
+        "files": files,
+    }
+    write_json(seal_path, payload)
+    return seal_path
+
+
+def refresh_run_integrity(run_dir: Path, run: dict[str, Any]) -> None:
+    """Recompute recorded log/manifest hashes after an intentional edit."""
+    root = Path(run_dir).resolve()
+    manifest = root / "manifest.json"
+    if manifest.is_file() and not manifest.is_symlink():
+        run["manifest_sha256"] = sha256_file(manifest)
+    steps = run.get("steps")
+    if isinstance(steps, list):
+        for step in steps:
+            if not isinstance(step, dict):
+                continue
+            for stream in ("stdout", "stderr"):
+                path = _safe_run_relative(root, step.get(f"{stream}_path"))
+                if path is None:
+                    continue
+                try:
+                    step[f"{stream}_size"] = path.stat().st_size
+                    step[f"{stream}_sha256"] = sha256_file(path)
+                except (OSError, RetraceError):
+                    continue
+    write_json(root / RUN_FILE, run)
+    write_run_seal(root)
+
+
+def _validate_optional_text(
+    container: dict[str, Any], field: str, *, max_length: int = 100_000
+) -> None:
+    value = container.get(field)
+    if value is not None and (not isinstance(value, str) or len(value) > max_length):
+        raise RetraceError(f"invalid {field} in run record")
+
+
+def _validate_artifact_records(
+    step: dict[str, Any], field: str, step_index: int
+) -> None:
+    records = step.get(field, [])
+    if not isinstance(records, list) or len(records) > MAX_ARTIFACT_RECORDS:
+        raise RetraceError(f"run record step {step_index} has an invalid {field} list")
+    for item in records:
+        if not isinstance(item, dict):
+            raise RetraceError(
+                f"run record step {step_index} has an invalid {field} entry"
+            )
+        path = item.get("path")
+        if not isinstance(path, str) or not path or len(path) > 4096:
+            raise RetraceError(
+                f"run record step {step_index} has an invalid {field} path"
+            )
+        size = item.get("size")
+        if size is not None and (
+            not isinstance(size, int) or isinstance(size, bool) or size < 0
+        ):
+            raise RetraceError(
+                f"run record step {step_index} has an invalid {field} size"
+            )
+        digest = item.get("sha256")
+        if digest is not None and not isinstance(digest, str):
+            raise RetraceError(
+                f"run record step {step_index} has an invalid {field} digest"
+            )
 
 
 def validate_run(data: Any, expected_run_id: str | None = None) -> dict[str, Any]:
+    """Validate the persisted run schema.
+
+    Imported run bundles are untrusted input. Every field consumed by the
+    viewer, CLI, search, reports or verification must be type-checked here so
+    a malformed archive is rejected at import time instead of breaking the
+    desktop home or run list on every request.
+    """
     if not isinstance(data, dict):
         raise RetraceError("run record must be a JSON object")
 
@@ -809,21 +1008,131 @@ def validate_run(data: Any, expected_run_id: str | None = None) -> dict[str, Any
             f"run id mismatch: requested {expected_run_id}, found {run_id}"
         )
 
-    if not isinstance(data.get("project"), str) or not data["project"]:
+    project = data.get("project")
+    if not isinstance(project, str) or not project or len(project) > 4096:
         raise RetraceError("run record has an invalid project")
     if data.get("status") not in ("running", "passed", "failed"):
         raise RetraceError("run record has an invalid status")
 
+    for field in (
+        "manifest_path",
+        "retrace_version",
+        "started_at",
+        "ended_at",
+        "failed_step",
+        "parent_run_id",
+        "rerun_of",
+        "rerun_from",
+        "branch_reason",
+    ):
+        _validate_optional_text(
+            data,
+            field,
+            max_length=100_000 if field == "branch_reason" else 4096,
+        )
+
+    if "schema_version" in data and (
+        not isinstance(data["schema_version"], int)
+        or isinstance(data["schema_version"], bool)
+        or data["schema_version"] < 1
+    ):
+        raise RetraceError("run record has an invalid schema_version")
+    if "logs_recorded" in data and not isinstance(data["logs_recorded"], bool):
+        raise RetraceError("run record has an invalid logs_recorded flag")
+    if "rerun_from_index" in data and (
+        not isinstance(data["rerun_from_index"], int)
+        or isinstance(data["rerun_from_index"], bool)
+        or data["rerun_from_index"] < 0
+    ):
+        raise RetraceError("run record has an invalid rerun_from_index")
+    if "manifest_sha256" in data and (
+        not isinstance(data["manifest_sha256"], str)
+        or not re.fullmatch(r"[0-9a-f]{64}", data["manifest_sha256"])
+    ):
+        raise RetraceError("run record has an invalid manifest_sha256")
+    if "environment" in data and not isinstance(data["environment"], dict):
+        raise RetraceError("run record has an invalid environment")
+    if "labels" in data:
+        labels = data.get("labels")
+        if not isinstance(labels, dict) or len(labels) > 256:
+            raise RetraceError("run record has invalid labels")
+        for key, value in labels.items():
+            if (
+                not isinstance(key, str)
+                or not key
+                or len(key) > 200
+                or isinstance(value, (dict, list))
+                or value is None
+            ):
+                raise RetraceError("run record has invalid labels")
+
     steps = data.get("steps")
-    if not isinstance(steps, list):
+    if not isinstance(steps, list) or len(steps) > MAX_RUN_STEPS:
         raise RetraceError("run record has an invalid steps list")
     for index, step in enumerate(steps):
         if not isinstance(step, dict):
             raise RetraceError(f"run record step {index} must be an object")
-        if not isinstance(step.get("id"), str) or not step["id"]:
+        step_id = step.get("id")
+        if not isinstance(step_id, str) or not step_id or len(step_id) > 200:
             raise RetraceError(f"run record step {index} has no id")
-        if not isinstance(step.get("status"), str) or not step["status"]:
+        status = step.get("status")
+        if not isinstance(status, str) or not status or len(status) > 64:
             raise RetraceError(f"run record step {index} has no status")
+        if "index" in step and (
+            not isinstance(step["index"], int)
+            or isinstance(step["index"], bool)
+            or step["index"] < 0
+        ):
+            raise RetraceError(f"run record step {index} has an invalid index")
+        if "duration_ms" in step:
+            duration = step["duration_ms"]
+            if (
+                not isinstance(duration, (int, float))
+                or isinstance(duration, bool)
+                or not math.isfinite(duration)
+                or duration < 0
+            ):
+                raise RetraceError(
+                    f"run record step {index} has an invalid duration_ms"
+                )
+        exit_code = step.get("exit_code")
+        if exit_code is not None and (
+            not isinstance(exit_code, int) or isinstance(exit_code, bool)
+        ):
+            raise RetraceError(f"run record step {index} has an invalid exit_code")
+        for field in ("command", "cwd", "error", "started_at", "ended_at"):
+            _validate_optional_text(step, field)
+        for field in ("stdout_path", "stderr_path"):
+            _validate_optional_text(step, field, max_length=4096)
+        if "logs_recorded" in step and not isinstance(step["logs_recorded"], bool):
+            raise RetraceError(
+                f"run record step {index} has an invalid logs_recorded flag"
+            )
+        for stream in ("stdout", "stderr"):
+            digest_field = f"{stream}_sha256"
+            if digest_field in step and (
+                not isinstance(step[digest_field], str)
+                or not re.fullmatch(r"[0-9a-f]{64}", step[digest_field])
+            ):
+                raise RetraceError(
+                    f"run record step {index} has an invalid {digest_field}"
+                )
+            size_field = f"{stream}_size"
+            if size_field in step and (
+                not isinstance(step[size_field], int)
+                or isinstance(step[size_field], bool)
+                or step[size_field] < 0
+            ):
+                raise RetraceError(
+                    f"run record step {index} has an invalid {size_field}"
+                )
+        _validate_artifact_records(step, "inputs", index)
+        _validate_artifact_records(step, "outputs", index)
+        missing = step.get("missing_outputs", [])
+        if not isinstance(missing, list) or not all(
+            isinstance(item, str) for item in missing
+        ):
+            raise RetraceError(f"run record step {index} has invalid missing_outputs")
 
     return data
 
@@ -831,16 +1140,24 @@ def validate_run(data: Any, expected_run_id: str | None = None) -> dict[str, Any
 def load_run(project_root: Path | str, run_id: str) -> dict[str, Any]:
     if not isinstance(run_id, str) or not _RUN_ID_RE.match(run_id):
         raise RetraceError(f"invalid run id: {run_id}")
-    path = runs_root(project_root) / run_id / RUN_FILE
-    if not path.is_file():
+    root = runs_root(project_root)
+    run_dir = root / run_id
+    if run_dir.is_symlink():
+        raise RetraceError(f"run not found: {run_id} (symbolic-link run directory)")
+    path = run_dir / RUN_FILE
+    if path.is_symlink() or not path.is_file():
         raise RetraceError(f"run not found: {run_id}")
+    try:
+        run_dir.resolve().relative_to(root.resolve())
+    except (OSError, ValueError) as exc:
+        raise RetraceError(f"run not found: {run_id}") from exc
     try:
         text = path.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError) as exc:
         raise RetraceError(f"cannot read run record: {path} ({exc})") from exc
     try:
         data = json.loads(text)
-    except json.JSONDecodeError as exc:
+    except ValueError as exc:
         raise RetraceError(f"run file is invalid JSON: {path}") from exc
     return validate_run(data, expected_run_id=run_id)
 
@@ -849,15 +1166,28 @@ def list_runs(project_root: Path | str) -> list[dict[str, Any]]:
     root = runs_root(project_root)
     if not root.is_dir():
         return []
+    resolved_root = root.resolve()
     runs: list[dict[str, Any]] = []
     for run_path in sorted(root.glob(f"*/{RUN_FILE}")):
+        if run_path.is_symlink() or run_path.parent.is_symlink():
+            continue
         try:
+            run_path.resolve().relative_to(resolved_root)
             text = run_path.read_text(encoding="utf-8")
             runs.append(validate_run(json.loads(text)))
-        except (OSError, UnicodeDecodeError, json.JSONDecodeError, RetraceError):
+        except (
+            OSError,
+            UnicodeDecodeError,
+            json.JSONDecodeError,
+            RetraceError,
+            ValueError,
+        ):
             continue
     runs.sort(
-        key=lambda item: (item.get("started_at") or "", item.get("run_id") or ""),
+        key=lambda item: (
+            item["started_at"] if isinstance(item.get("started_at"), str) else "",
+            str(item.get("run_id") or ""),
+        ),
         reverse=True,
     )
     return runs
@@ -887,14 +1217,21 @@ def export_run(
         raise RetraceError("export path must be outside the run directory")
 
     try:
+        if source.is_symlink():
+            raise RetraceError("refusing to export a symbolic-link run directory")
+        files: list[Path] = []
+        for path in sorted(source.rglob("*")):
+            if path.is_symlink():
+                raise RetraceError(
+                    f"run contains a symbolic link; refusing to export: {path.name}"
+                )
+            if path.is_file():
+                files.append(path)
         target.parent.mkdir(parents=True, exist_ok=True)
         with zipfile.ZipFile(target, "w", compression=zipfile.ZIP_DEFLATED) as archive:
-            for path in sorted(source.rglob("*")):
-                if path.is_file():
-                    arcname = (
-                        Path(run["run_id"]) / path.relative_to(source)
-                    ).as_posix()
-                    archive.write(path, arcname)
+            for path in files:
+                arcname = (Path(run["run_id"]) / path.relative_to(source)).as_posix()
+                archive.write(path, arcname)
     except OSError as exc:
         raise RetraceError(f"cannot export run to {target}: {exc}") from exc
     return target
@@ -914,10 +1251,10 @@ def _validate_import_log_paths(run: dict[str, Any], run_dir: Path) -> None:
             relative = step.get(field)
             if not isinstance(relative, str) or not relative:
                 continue
-            candidate = (root / relative).resolve()
             try:
+                candidate = (root / relative).resolve()
                 candidate.relative_to(root)
-            except ValueError as exc:
+            except (OSError, ValueError) as exc:
                 raise RetraceError(
                     f"imported run has a {field} outside the run directory: {relative}"
                 ) from exc
@@ -1007,12 +1344,16 @@ def import_run(
             raise RetraceError("archive is missing run.json")
 
         state_dir = root / STATE_DIR
-        runs_dir = state_dir / RUNS_DIR
+        runs_dir = runs_root(root)
         try:
             runs_dir.mkdir(parents=True, exist_ok=True)
         except OSError as exc:
             raise RetraceError(f"cannot prepare runs directory: {exc}") from exc
         target = runs_dir / run_id
+        if target.is_symlink():
+            raise RetraceError("refusing to import onto a symbolic-link run directory")
+        if target.exists() and not target.is_dir():
+            raise RetraceError(f"run path exists but is not a directory: {run_id}")
         if target.exists() and not replace:
             raise RetraceError(
                 f"run already exists: {run_id} (use --replace to overwrite)"
@@ -1060,7 +1401,7 @@ def import_run(
             run_path = run_dir / RUN_FILE
             try:
                 data = json.loads(run_path.read_text(encoding="utf-8"))
-            except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+            except (OSError, UnicodeDecodeError, ValueError) as exc:
                 raise RetraceError(f"archive run.json is invalid: {exc}") from exc
             run = validate_run(data, expected_run_id=run_id)
             _validate_import_log_paths(run, run_dir)
@@ -1088,18 +1429,40 @@ def import_run(
 
 
 def run_summary(run: dict[str, Any]) -> dict[str, Any]:
-    """Return the compact summary shape used by the UI and report embedding."""
+    """Return the compact summary shape used by the UI and report embedding.
+
+    This helper is also used while rendering already-persisted or imported
+    data, so it tolerates malformed optional fields instead of raising.
+    """
     steps = run.get("steps", [])
+    if not isinstance(steps, list):
+        steps = []
+    duration_ms = 0
+    for step in steps:
+        if not isinstance(step, dict):
+            continue
+        value = step.get("duration_ms", 0)
+        if (
+            isinstance(value, (int, float))
+            and not isinstance(value, bool)
+            and math.isfinite(value)
+            and value > 0
+        ):
+            duration_ms += int(value)
+    labels = run.get("labels")
+    failed_step = run.get("failed_step")
+    started_at = run.get("started_at")
+    ended_at = run.get("ended_at")
     return {
         "run_id": run.get("run_id"),
         "project": run.get("project"),
         "status": run.get("status"),
-        "started_at": run.get("started_at"),
-        "ended_at": run.get("ended_at"),
-        "failed_step": run.get("failed_step"),
-        "labels": run.get("labels") or {},
+        "started_at": started_at if isinstance(started_at, str) else None,
+        "ended_at": ended_at if isinstance(ended_at, str) else None,
+        "failed_step": failed_step if isinstance(failed_step, str) else None,
+        "labels": labels if isinstance(labels, dict) else {},
         "step_count": len(steps),
-        "duration_ms": sum(int(step.get("duration_ms", 0) or 0) for step in steps),
+        "duration_ms": duration_ms,
     }
 
 
@@ -1215,9 +1578,10 @@ def diff_runs(
 ) -> dict[str, Any]:
     """Compare two persisted runs semantically.
 
-    Timing-only differences are reported separately and do not make runs
-    non-identical; commands, status, exit codes, logs, artifacts and the
-    recorded environment do.
+    Timing-only differences and label-only annotations are reported separately
+    and do not make runs non-identical; commands, status, exit codes, logs,
+    artifacts and the recorded environment do. ``labels_differ`` tells callers
+    when annotations changed even though ``identical`` remains true.
     """
     root = Path(project_root).expanduser().resolve()
     left = load_run(root, left_run_id)
@@ -1352,6 +1716,7 @@ def diff_runs(
         "left": summary(left),
         "right": summary(right),
         "identical": identical,
+        "labels_differ": bool(label_changes),
         "run_changes": run_changes,
         "label_changes": label_changes,
         "environment_changes": environment_changes,
@@ -1363,6 +1728,27 @@ def diff_runs(
             "timing": timing,
         },
     }
+
+
+def _saved_manifest_path(project_root: Path | str, run: dict[str, Any]) -> Path:
+    """Return a run's saved manifest copy, refusing symlinks or escapes."""
+    run_dir = run_directory(project_root, run).resolve()
+    manifest_path = run_dir / "manifest.json"
+    if manifest_path.is_symlink():
+        raise RetraceError(
+            f"refusing to follow symlinked manifest copy for run {run.get('run_id')}"
+        )
+    if not manifest_path.is_file():
+        raise RetraceError(
+            f"manifest copy not found for run {run.get('run_id')}: {manifest_path}"
+        )
+    try:
+        manifest_path.resolve().relative_to(run_dir)
+    except (OSError, ValueError) as exc:
+        raise RetraceError(
+            f"manifest copy escapes run directory for run {run.get('run_id')}"
+        ) from exc
+    return manifest_path
 
 
 def rerun_from(
@@ -1397,7 +1783,10 @@ def rerun_from(
         if matching:
             target_index = matching[0]
         elif text.isdigit():
-            candidate = int(text) - 1
+            try:
+                candidate = int(text) - 1
+            except ValueError:
+                candidate = -1
             if 0 <= candidate < len(steps):
                 target_index = candidate
     if target_index is None:
@@ -1410,9 +1799,7 @@ def rerun_from(
     manifest_index = step.get("index")
     if not isinstance(manifest_index, int) or isinstance(manifest_index, bool):
         manifest_index = target_index
-    manifest_path = run_directory(root, run) / "manifest.json"
-    if not manifest_path.is_file():
-        raise RetraceError(f"manifest copy not found for run {run_id}: {manifest_path}")
+    manifest_path = _saved_manifest_path(root, run)
     parent_labels = run.get("labels") if isinstance(run.get("labels"), dict) else {}
     return run_manifest(
         manifest_path,
@@ -1441,9 +1828,7 @@ def branch_from(
     if not root.is_dir():
         raise RetraceError(f"project directory not found: {root}")
     parent = load_run(root, run_id)
-    manifest_path = run_directory(root, parent) / "manifest.json"
-    if not manifest_path.is_file():
-        raise RetraceError(f"manifest copy not found for run {run_id}: {manifest_path}")
+    manifest_path = _saved_manifest_path(root, parent)
     parent_labels = (
         parent.get("labels") if isinstance(parent.get("labels"), dict) else {}
     )
@@ -1464,6 +1849,15 @@ def init_project(directory: Path | str = ".") -> Path:
     try:
         root.mkdir(parents=True, exist_ok=True)
         manifest_path = root / MANIFEST_FILE
+        if manifest_path.is_symlink():
+            raise RetraceError(
+                f"refusing to write manifest through a symbolic link: {manifest_path}"
+            )
+        state_dir = root / STATE_DIR
+        if state_dir.is_symlink() or (state_dir.exists() and not state_dir.is_dir()):
+            raise RetraceError(
+                f"project state directory is not a normal directory: {state_dir}"
+            )
         if manifest_path.exists():
             raise RetraceError(f"manifest already exists: {manifest_path}")
 
@@ -1498,23 +1892,69 @@ def prune_runs(
         raise RetraceError(f"project directory not found: {root}")
     runs_root_path = runs_root(root)
     if not runs_root_path.is_dir():
-        return {"dry_run": dry_run, "kept": [], "removed": []}
+        return {
+            "dry_run": dry_run,
+            "kept": [],
+            "removed": [],
+            "cleaned_invalid": [],
+            "cleaned_backups": [],
+        }
     runs = list_runs(root)
     kept = [str(run["run_id"]) for run in runs[:keep]]
-    to_remove = [str(run["run_id"]) for run in runs[keep:]]
+    to_remove = {str(run["run_id"]) for run in runs[keep:]}
     root_resolved = runs_root_path.resolve()
-    removed: list[str] = []
-    for run_id in to_remove:
-        target = (root_resolved / run_id).resolve()
-        if target.parent != root_resolved:
+
+    removable: list[tuple[str, str]] = []
+    try:
+        entries = sorted(runs_root_path.iterdir(), key=lambda item: item.name)
+    except OSError as exc:
+        raise RetraceError(f"cannot list runs directory: {exc}") from exc
+    for path in entries:
+        if path.is_symlink() or not path.is_dir():
             continue
+        name = path.name
+        if name in kept:
+            continue
+        if name in to_remove:
+            category = "run"
+        elif _RUN_ID_RE.match(name):
+            # A run-shaped directory that failed to parse (corrupt run.json,
+            # missing manifest, schema error) should not leak forever.
+            category = "invalid"
+        elif name.startswith(".") and ".backup-" in name:
+            category = "backup"
+        else:
+            continue
+        try:
+            target = path.resolve()
+            if target.parent != root_resolved:
+                continue
+        except OSError:
+            continue
+        removable.append((category, name))
+
+    removed: list[str] = []
+    cleaned_invalid: list[str] = []
+    cleaned_backups: list[str] = []
+    for category, name in removable:
+        target = root_resolved / name
         try:
             if not dry_run:
                 shutil.rmtree(target)
         except OSError as exc:
-            raise RetraceError(f"cannot remove run {run_id}: {exc}") from exc
-        removed.append(run_id)
-    return {"dry_run": dry_run, "kept": kept, "removed": removed}
+            raise RetraceError(f"cannot remove run {name}: {exc}") from exc
+        removed.append(name)
+        if category == "invalid":
+            cleaned_invalid.append(name)
+        elif category == "backup":
+            cleaned_backups.append(name)
+    return {
+        "dry_run": dry_run,
+        "kept": kept,
+        "removed": removed,
+        "cleaned_invalid": cleaned_invalid,
+        "cleaned_backups": cleaned_backups,
+    }
 
 
 def run_directory(project_root: Path | str, run: dict[str, Any]) -> Path:
@@ -1535,10 +1975,12 @@ __all__ = [
     "load_run",
     "normalize_labels",
     "prune_runs",
+    "refresh_run_integrity",
     "rerun_from",
     "run_directory",
     "run_manifest",
     "run_summary",
     "runs_root",
     "validate_run",
+    "write_run_seal",
 ]

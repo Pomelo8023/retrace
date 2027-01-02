@@ -1,0 +1,1 @@
+powershell -NoProfile -ExecutionPolicy Bypass -File "C:\path\to\retrace\examples\daily-backup\scripts\daily-backup.ps1"

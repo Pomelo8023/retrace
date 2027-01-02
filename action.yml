@@ -17,19 +17,33 @@ inputs:
     description: Name of the uploaded GitHub Actions artifact.
     required: false
     default: retrace-artifacts
+  version:
+    description: Retrace Git tag or commit to install; pin this for reproducible CI.
+    required: false
+    default: "v0.11.0"
 runs:
   using: composite
   steps:
     - name: Install Retrace
       shell: bash
-      run: python -m pip install --quiet "git+https://github.com/Pomelo8023/retrace@main"
+      env:
+        RETRACE_ACTION_VERSION: ${{ inputs.version }}
+      run: |
+        set -euo pipefail
+        if [ -z "${RETRACE_ACTION_VERSION:-}" ]; then
+          echo "Retrace version input must not be empty" >&2
+          exit 1
+        fi
+        python -m pip install --quiet "git+https://github.com/Pomelo8023/retrace@${RETRACE_ACTION_VERSION}"
     - name: Record run and build evidence
       id: record
       shell: bash
       working-directory: ${{ inputs.project }}
+      env:
+        RETRACE_ACTION_MANIFEST: ${{ inputs.manifest }}
       run: |
         set +e
-        python -m retrace run "${{ inputs.manifest }}" 2>&1 | tee "$RUNNER_TEMP/retrace-run.log"
+        python -m retrace run "$RETRACE_ACTION_MANIFEST" 2>&1 | tee "$RUNNER_TEMP/retrace-run.log"
         code=${PIPESTATUS[0]}
         echo "exit_code=$code" >> "$GITHUB_OUTPUT"
         run_id=$(python -m retrace list --json 2>/dev/null | python -c 'import json,sys; data=json.load(sys.stdin); print(data[0]["run_id"] if data else "")')

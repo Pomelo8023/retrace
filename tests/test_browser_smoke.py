@@ -554,6 +554,117 @@ class BrowserSmokeTests(unittest.TestCase):
             if app is not None:
                 app.close()
 
+    def test_hub_lan_address_picker_and_mobile_layout(self) -> None:
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        root = Path(temp.name)
+        app = None
+        server = None
+        errors: list[str] = []
+        addresses = ["192.168.1.20", "10.8.0.2", "169.254.3.4"]
+
+        def wait_contains(
+            page, selector: str, needle: str, timeout: float = 8.0
+        ) -> str:
+            deadline = time.time() + timeout
+            text = ""
+            while time.time() < deadline:
+                text = page.locator(selector).inner_text()
+                if needle in text:
+                    return text
+                page.wait_for_timeout(80)
+            raise AssertionError(
+                f"timed out waiting for {needle!r}; got {text[:120]!r}"
+            )
+
+        try:
+            with patch("retrace.desktop.local_ipv4_candidates", return_value=addresses):
+                app, server = create_desktop_app(root / "ws", port=0)
+                threading.Thread(
+                    target=server.serve_forever,
+                    kwargs={"poll_interval": 0.05},
+                    daemon=True,
+                ).start()
+                hub = f"http://127.0.0.1:{server.server_address[1]}/"
+                with sync_playwright() as playwright:
+                    browser = playwright.chromium.launch(
+                        executable_path=CHROMIUM, args=["--no-sandbox"]
+                    )
+                    try:
+                        page = browser.new_page(viewport={"width": 1280, "height": 900})
+                        page.on(
+                            "pageerror",
+                            lambda err: errors.append(f"hub: {err}"),
+                        )
+                        page.goto(hub, wait_until="networkidle")
+                        page.wait_for_selector("#recentRuns .recent-item")
+                        self.assertTrue(page.locator("#lanPick").is_hidden())
+                        page.click("#toggleLan")
+                        page.wait_for_selector("#lanPick:not([hidden])")
+                        self.assertEqual(page.locator("#lanAddress option").count(), 3)
+                        self.assertIn(
+                            "192.168.1.20（局域网）",
+                            page.locator("#lanAddress option").nth(0).inner_text(),
+                        )
+                        page.select_option("#lanAddress", "10.8.0.2")
+                        url_text = wait_contains(page, "#lanUrl", "10.8.0.2")
+                        self.assertNotIn("192.168.1.20", url_text)
+                        wait_contains(page, "#lanMsg", "已切换地址")
+
+                        page.set_viewport_size({"width": 390, "height": 844})
+                        page.wait_for_timeout(300)
+                        scroll_w, inner_w = page.evaluate(
+                            "[document.documentElement.scrollWidth, window.innerWidth]"
+                        )
+                        self.assertLessEqual(scroll_w, inner_w + 1)
+                        viewer_box = page.locator("#viewerTop").bounding_box()
+                        quit_box = page.locator("#quitApp").bounding_box()
+                        self.assertIsNotNone(viewer_box)
+                        self.assertIsNotNone(quit_box)
+                        self.assertLess(
+                            abs(
+                                (viewer_box["y"] + viewer_box["height"] / 2)
+                                - (quit_box["y"] + quit_box["height"] / 2)
+                            ),
+                            2,
+                        )
+                        tools = page.locator(".recent-tools").first
+                        self.assertEqual(
+                            tools.evaluate("el => getComputedStyle(el).flexDirection"),
+                            "row",
+                        )
+                        buttons = tools.locator(".btn")
+                        centers = []
+                        for index in range(buttons.count()):
+                            box = buttons.nth(index).bounding_box()
+                            self.assertIsNotNone(box)
+                            centers.append(box["y"] + box["height"] / 2)
+                        self.assertLessEqual(max(centers) - min(centers), 2)
+                        self.assertEqual(
+                            page.locator(".meta-box small").first.evaluate(
+                                "el => getComputedStyle(el).fontSize"
+                            ),
+                            "12px",
+                        )
+                        page.click("#toggleLan")
+                        deadline = time.time() + 8
+                        while (
+                            time.time() < deadline
+                            and not page.locator("#lanPick").is_hidden()
+                        ):
+                            page.wait_for_timeout(80)
+                        self.assertTrue(page.locator("#lanPick").is_hidden())
+                        page.close()
+                    finally:
+                        browser.close()
+            self.assertEqual(errors, [])
+        finally:
+            if server is not None:
+                server.shutdown()
+                server.server_close()
+            if app is not None:
+                app.close()
+
 
 if __name__ == "__main__":
     unittest.main()

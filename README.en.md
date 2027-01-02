@@ -24,6 +24,12 @@
   <img src="https://img.shields.io/badge/runtime%20dependencies-0-22c55e?style=flat-square" alt="Zero Runtime Dependencies">
 </p>
 
+<h2>Your run logbook for scripts and scheduled tasks</h2>
+
+**Retrace records what happened each time a script or scheduled task ran on your computer: whether it succeeded, which step failed, what it printed, and which files changed. When something breaks, find the failed step and rerun from there.**
+
+**On Windows, download `Retrace.exe`, double-click, and use the Chinese desktop console — no Python or command line needed.**
+
 <p>
   <strong><a href="#windows-desktop-quick-start">Windows quick start</a></strong>
   &nbsp;·&nbsp;
@@ -42,9 +48,7 @@
   <a href="README.md">简体中文</a>
 </p>
 
-Wrap a script or scheduled job in a lightweight black box: every run records commands, timing, exit codes, logs and SHA-256 hashes. Inspect what happened, compare runs, rerun from a failed step, and share a single-file HTML report.
-
-**On Windows, no Python or command line is needed: download `Retrace.exe`, double-click, and use the Chinese desktop console.** The desktop UI is Chinese-first; the CLI remains available in English.
+Records commands, timing, exit codes, logs and SHA-256 hashes; supports run comparison, rerunning from a failed step, run-bundle import/export, secret scanning and redaction, and a single-file offline report, on Windows / macOS / Linux. The Windows desktop UI is Chinese-first; the CLI remains available in English.
 
 <br>
 
@@ -67,6 +71,21 @@ Wrap a script or scheduled job in a lightweight black box: every run records com
 
 Data stays in `%LOCALAPPDATA%\Retrace\workspace` on your PC. Closing the browser tab does not stop the program; double-click `Retrace.exe` again to reopen the console (and return to the last project), or use the exit button to stop both the viewer and mobile access. If Retrace is still running, a second double-click opens the existing page instead of starting a duplicate instance.
 
+<a id="self-use"></a>
+### 🎯 A useful first task for yourself: back up your Documents once a day
+
+No script writing needed. The repo ships [`examples/daily-backup`](examples/daily-backup/README.md): it copies files changed in the last 24 hours from your Documents folder to `%USERPROFILE%\RetraceBackups` and leaves a backup report in the run record.
+
+Fastest try on the Windows desktop app:
+
+1. In **写两行命令，立即运行**, set the task name to `每日文档备份`.
+2. Paste this command:
+   ```bat
+   powershell -NoProfile -ExecutionPolicy Bypass -File "<your Retrace project folder>\examples\daily-backup\scripts\daily-backup.ps1"
+   ```
+3. Click **开始运行并查看**. Open the run record to see how many files were copied, which large files were skipped, and where the timestamped backup folder is; if it fails, the failed step is highlighted.
+4. Run it manually each day if you like; see [`examples/daily-backup/README.md`](examples/daily-backup/README.md) for a one-time Windows Task Scheduler setup.
+
 <a id="mobile-read-only-viewer"></a>
 
 ### Mobile: read-only viewer over the same Wi-Fi
@@ -74,10 +93,10 @@ Data stays in `%LOCALAPPDATA%\Retrace\workspace` on your PC. Closing the browser
 No app, no account, no install:
 
 1. Connect the phone and the PC to the **same Wi-Fi**.
-2. In card 4 (**手机上也看一眼**) of the desktop console, click **开启手机访问**; the link (like `http://192.168.x.x:xxxxx/`) is copied automatically.
-3. Send the link to the phone and open it in the phone browser to inspect runs and step logs.
+2. In card 4 (**手机上也看一眼**) of the desktop console, click **开启手机访问**; a link with a temporary access token (like `http://192.168.x.x:xxxxx/?token=...`) is copied automatically.
+3. Send the link to the phone and open it in the phone browser; the first visit stores a session cookie, and you can then inspect runs, step logs and details.
 
-The link is LAN-only and exists only while the desktop app is open with mobile access enabled; it is read-only and cannot start tasks. Turn it off when done, and allow Retrace on private networks if Windows Firewall asks. If the phone cannot connect, check AP isolation on public Wi-Fi or use a phone hotspot.
+The link is LAN-only and exists only while the desktop app is open with mobile access enabled; it is read-only and cannot start tasks. **Treat the link like a temporary password: send it only to trusted devices and do not forward or post it.** Turning mobile access off or exiting the app invalidates the link and existing sessions; re-enabling creates a new link. Turn it off when done, and allow Retrace on private networks if Windows Firewall asks. If the phone cannot connect, check that you used the latest link including `?token=...`, check AP isolation on public Wi-Fi, or use a phone hotspot.
 
 ---
 
@@ -87,10 +106,10 @@ A Chinese-first desktop console, responsive record viewer and mobile read-only v
 
 | Use case | What it does |
 | :--- | :--- |
-| **Beginner desktop app** | Double-click `Retrace.exe` for the Chinese console: bundled demo runs, a form to run multi-step tasks without a terminal, a native folder picker on Windows with last-project memory, and one-click read-only mobile access. A **Recent runs** list on the home page shows up to 50 recent runs, supports keyword search (task name / run ID / failed step), status filtering (passed / failed / running), manual refresh and one-click open, shows a compact summary (run count, pass rate, failures and top failed step), marks failed steps clearly, and lets you edit the command and retry. A second double-click reuses the running instance. |
+| **Beginner desktop app** | Double-click `Retrace.exe` for the Chinese console: bundled demo runs, a form to run multi-step tasks without a terminal, a native folder picker on Windows with last-project memory, and one-click read-only mobile access. A **Recent runs** list on the home page shows up to 50 recent runs, supports keyword search (task name / run ID / failed step), status filtering (passed / failed / running), manual refresh, one-click integrity verification and one-click open, shows a compact summary (run count, pass rate, failures and top failed step), marks failed steps clearly, and lets you edit the command and retry. A second double-click reuses the running instance. |
 | **Record & trace** | `retrace run` executes steps in order and stops on first failure; records command, duration, exit code, stdout/stderr, declared inputs/outputs and SHA-256 under `.retrace/runs/<run-id>/`. For a quick one-off command without a manifest, use `retrace record -- <command>` (`--name` / `--label` / `--redact` / `--no-logs` / `--dry-run`). |
-| **Compare & rerun** | The viewer has an in-page **Compare** dialog for side-by-side run comparison, with a **导出对比报告** button that downloads an offline comparison report; the desktop **Recent runs** card also offers one-click **导出报告** per run and **加入对比** on two runs to download an offline comparison report; `retrace report A --compare B` generates the same report from the CLI and opens with the diff dialog already displayed; `retrace diff` compares two runs semantically; `retrace rerun --from` resumes from a chosen step; `retrace export` zips a run and `retrace import` safely imports a shared run zip (the desktop Recent runs card also has **导入运行包…**). |
-| **Integrity verification** | `retrace verify [run-id] [--json]` recomputes declared input/output SHA-256 hashes and sizes and checks log files still exist; exits 0 when everything matches, or lists changed/missing/unsafe paths and exits 1. |
+| **Compare & rerun** | The viewer has an in-page **Compare** dialog for side-by-side run comparison, with a **导出对比报告** button that downloads an offline comparison report; the desktop **Recent runs** card also offers one-click **导出报告**, **校验完整性** (integrity check) per run and **加入对比** on two runs to download an offline comparison report; `retrace report A --compare B` generates the same report from the CLI and opens with the diff dialog already displayed; `retrace diff` compares two runs semantically; `retrace rerun --from` resumes from a chosen step; `retrace export` zips a run and `retrace import` safely imports a shared run zip (the desktop Recent runs card also has **导入运行包…**). |
+| **Integrity verification** | `retrace verify [run-id] [--json]` recomputes declared input/output SHA-256 hashes and sizes, checks manifest and stdout/stderr hashes and the `.seal.json` content seal; exits 0 when everything matches, or lists changed/missing/extra/unsafe paths and exits 1. Legacy runs without a seal remain verifiable. |
 | **Sharing & secret audit** | `retrace import` validates archive structure and rejects traversal, absolute paths, symlinks, encrypted or duplicate entries and oversized archives; existing run ids require explicit `--replace`. `retrace scan` scans existing records for likely secrets (prints only files, match counts and rule names — never secret values), and `--fix` redacts in place; terminal `retrace export` warns before exporting when possible secrets are found; `retrace report` writes a single-file offline report. |
 | **Labels & branches** | `retrace run --label KEY=VALUE` tags runs; `retrace branch <run-id> --reason "..."` forks a new run with inherited labels plus `parent_run_id` / `branch_reason`; `retrace list/search --label` filters; `diff` reports `label_changes`. |
 | **Log redaction & privacy mode** | Common secret shapes (GitHub/AWS/Slack/OpenAI-style tokens, `Bearer`, URL credentials and `password=` / `token=` / `secret=` assignments) are replaced with `[REDACTED]`; in normal mode, complete lines/chunks are redacted before being written to disk while the command runs, followed by a full post-step scan as a safety net; add custom regexes via `--redact` or manifest `"redact"`. For stricter privacy, use `retrace run --no-logs`, manifest `"record_logs": false`, or the desktop **Privacy mode** checkbox: stdout/stderr are not saved, while command, exit code, timing, input/output hashes and comparisons remain. Viewer, offline report and MCP clearly state that logs were omitted. |
@@ -103,7 +122,7 @@ A Chinese-first desktop console, responsive record viewer and mobile read-only v
 | **Read-only by design** | The viewer exposes `GET` endpoints only and binds `127.0.0.1` by default; log paths are contained in the run directory, capped at 2 MiB per stream, with CSP, `nosniff`, `X-Frame-Options: DENY` and other safety headers. The viewer and desktop console only accept `localhost` or IP-literal `Host` headers, rejecting unknown hostnames to block DNS rebinding. |
 
 > [!NOTE]
-> **Scope**: v0.9 targets linear shell steps and cron jobs, stopping on first failure. It is not a DAG workflow platform: no parallel scheduling, container isolation, accounts, or SaaS. Reruns and branches are a convenience, not a hermetic replay — they do not restore missing inputs or undo side effects. Normal redaction streams complete lines/chunks to disk and performs a full post-step scan as a safety net; multi-line custom patterns or very long newline-free chunks may still appear briefly before that final scan, so it is not a sandbox. For highly sensitive output, use `--no-logs` / `"record_logs": false` instead.
+> **Scope**: v0.11 targets linear shell steps and cron jobs, stopping on first failure. It is not a DAG workflow platform: no parallel scheduling, container isolation, accounts, or SaaS. Reruns and branches are a convenience, not a hermetic replay — they do not restore missing inputs or undo side effects. Normal redaction streams complete lines/chunks to disk and performs a full post-step scan as a safety net; multi-line custom patterns or very long newline-free chunks may still appear briefly before that final scan, so it is not a sandbox. For highly sensitive output, use `--no-logs` / `"record_logs": false` instead.
 
 ---
 
@@ -279,13 +298,13 @@ Open the [latest GitHub Release](https://github.com/Pomelo8023/retrace/releases/
 
 Open the [latest GitHub Release](https://github.com/Pomelo8023/retrace/releases/latest) and grab:
 
-- `retrace_local-0.8.0-py3-none-any.whl` — installable wheel
-- `retrace_local-0.8.0.tar.gz` — source archive
+- `retrace_local-0.11.0-py3-none-any.whl` — installable wheel
+- `retrace_local-0.11.0.tar.gz` — source archive
 
 Install and verify:
 
 ```bash
-python3 -m pip install retrace_local-0.8.0-py3-none-any.whl
+python3 -m pip install retrace_local-0.11.0-py3-none-any.whl
 retrace --version
 retrace init ./demo
 retrace run ./demo/retrace.json
