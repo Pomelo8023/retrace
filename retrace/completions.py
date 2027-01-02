@@ -4,7 +4,7 @@ from __future__ import annotations
 
 COMMANDS = (
     "init run record list search stats doctor prune mcp branch watch show export import "
-    "verify scan ui desktop diff rerun report completion"
+    "verify scan ui desktop diff last-good guard schedule rerun report completion"
 )
 
 SHELLS = ("bash", "zsh", "fish", "powershell")
@@ -12,7 +12,7 @@ SHELLS = ("bash", "zsh", "fish", "powershell")
 # Keep this table in sync with retrace/cli.py build_parser().
 COMMAND_OPTIONS: dict[str, tuple[str, ...]] = {
     "init": (),
-    "run": ("--dry-run", "--label", "--tag", "--redact", "--no-logs"),
+    "run": ("--dry-run", "--label", "--tag", "--redact", "--no-logs", "--notify"),
     "record": (
         "--project",
         "--name",
@@ -21,6 +21,7 @@ COMMAND_OPTIONS: dict[str, tuple[str, ...]] = {
         "--redact",
         "--no-logs",
         "--dry-run",
+        "--notify",
     ),
     "list": ("--project", "--status", "--limit", "--label", "--json"),
     "search": (
@@ -34,7 +35,7 @@ COMMAND_OPTIONS: dict[str, tuple[str, ...]] = {
     ),
     "stats": ("--project", "--json"),
     "doctor": ("--project", "--port", "--json", "--fix"),
-    "prune": ("--project", "--keep", "--dry-run", "--json", "--yes"),
+    "prune": ("--project", "--keep", "--max-size", "--dry-run", "--json", "--yes"),
     "mcp": ("--project", "--install", "--force"),
     "show": ("--project", "--json"),
     "export": ("--project", "-o", "--output"),
@@ -44,6 +45,9 @@ COMMAND_OPTIONS: dict[str, tuple[str, ...]] = {
     "ui": ("--project", "--host", "--port", "--no-open", "--verbose"),
     "desktop": ("--workspace", "--port", "--no-open", "--self-test"),
     "diff": ("--project", "--json"),
+    "last-good": ("--project", "--json"),
+    "guard": ("--project", "--max-age", "--notify", "--json"),
+    "schedule": ("--at", "--notify", "--json"),
     "rerun": (
         "--project",
         "--from",
@@ -52,10 +56,26 @@ COMMAND_OPTIONS: dict[str, tuple[str, ...]] = {
         "--tag",
         "--redact",
         "--no-logs",
+        "--notify",
     ),
-    "branch": ("--project", "--reason", "--label", "--tag", "--redact", "--no-logs"),
+    "branch": (
+        "--project",
+        "--reason",
+        "--label",
+        "--tag",
+        "--redact",
+        "--no-logs",
+        "--notify",
+    ),
     "watch": ("--path", "--interval", "--run-immediately", "--max-runs"),
-    "report": ("--project", "-o", "--output", "--compare"),
+    "report": (
+        "--project",
+        "-o",
+        "--output",
+        "--compare",
+        "--last-good",
+        "--format",
+    ),
     "completion": (),
 }
 
@@ -79,6 +99,9 @@ ZSH_DESCRIPTIONS = {
     "ui": "start the read-only trace viewer",
     "desktop": "open the Chinese desktop console",
     "diff": "compare two recorded runs",
+    "last-good": "compare a run with the previous passed run",
+    "guard": "check whether a task has a fresh successful run",
+    "schedule": "print cron and Windows Task Scheduler entries",
     "rerun": "rerun from a recorded step",
     "report": "write a single-file offline report",
     "completion": "print shell completion script",
@@ -97,6 +120,12 @@ ZSH_OPTION_SPECS = {
     "--no-logs": "--no-logs[do not save stdout/stderr]",
     "--fix": "--fix[apply safe automatic fixes]",
     "--keep": "--keep[runs to keep]:number:",
+    "--max-size": "--max-size[maximum state size]:size:",
+    "--max-age": "--max-age[maximum allowed age of latest success]:duration:",
+    "--at": "--at[daily run time HH:MM]:time:",
+    "--notify": "--notify[notification URL]:url:",
+    "--last-good": "--last-good[compare with previous passed run]",
+    "--format": "--format[report format]:format:(html md)",
     "--dry-run": "--dry-run[do not execute or write a run]",
     "--yes": "--yes[confirm removal without prompting]",
     "-o": "-o[output path]:path:_files",
@@ -133,6 +162,12 @@ FISH_OPTION_SPECS = {
     "--no-logs": "-d 'Do not save stdout/stderr'",
     "--fix": "-d 'Apply safe automatic fixes'",
     "--keep": "-d 'Number of newest runs to keep' -r",
+    "--max-size": "-d 'Maximum state size, e.g. 500MB' -r",
+    "--max-age": "-d 'Maximum allowed age of latest successful run' -r",
+    "--at": "-d 'Daily run time HH:MM' -r",
+    "--notify": "-d 'Notification URL' -r",
+    "--last-good": "-d 'Compare with previous passed run'",
+    "--format": "-d 'Report format' -r -a 'html md'",
     "--dry-run": "-d 'Do not execute or write a run'",
     "--yes": "-d 'Confirm removal without prompting'",
     "-o": "-d 'Output path' -r -a '(__fish_complete_path)'",

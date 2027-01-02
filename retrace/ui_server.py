@@ -35,6 +35,7 @@ from .core import (
     run_summary,
 )
 from .resources import resource_dir
+from .triage import last_good_context
 
 INDEX_PATH = resource_dir() / "web" / "index.html"
 MAX_LOG_BYTES = 2 * 1024 * 1024
@@ -46,6 +47,7 @@ AUTH_BLOCK_SECONDS = 60.0
 AUTH_MAX_TRACKED_CLIENTS = 512
 
 _RUN_ROUTE = re.compile(r"^/api/runs/([^/]+)$")
+_LAST_GOOD_ROUTE = re.compile(r"^/api/runs/([^/]+)/last-good$")
 _LOG_ROUTE = re.compile(r"^/api/runs/([^/]+)/steps/(\d{1,9})/(stdout|stderr)$")
 _EXPORT_ROUTE = re.compile(r"^/api/runs/([^/]+)/export$")
 _DIFF_ROUTE = re.compile(r"^/api/runs/([^/]+)/diff/([^/]+)$")
@@ -235,6 +237,11 @@ class RetraceUIHandler(BaseHTTPRequestHandler):
             left = urllib.parse.unquote(match.group(1))
             right = urllib.parse.unquote(match.group(2))
             return self._send_json(diff_runs(self.server.project_root, left, right))
+
+        match = _LAST_GOOD_ROUTE.match(path)
+        if match:
+            run_id = urllib.parse.unquote(match.group(1))
+            return self._send_json(last_good_context(self.server.project_root, run_id))
 
         match = _RUN_ROUTE.match(path)
         if match:

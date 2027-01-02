@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import platform
 import socket
+import stat
 import sys
 from pathlib import Path
 from typing import Any
@@ -35,8 +36,9 @@ def run_doctor(
 ) -> dict[str, Any]:
     """Check runtime, project, manifest, state and local viewer port.
 
-    Read-only by default. With ``fix=True`` only the safe .retrace/.gitignore
-    state file is created; manifests and other project files are untouched.
+    Read-only by default. With ``fix=True`` only safe state fixes are applied:
+    create .retrace/.gitignore and tighten POSIX .retrace directory permissions
+    to 0700; manifests, commands and project files are untouched.
     """
     if not isinstance(port, int) or isinstance(port, bool) or not 1 <= port <= 65535:
         raise RetraceError("port must be between 1 and 65535")
@@ -206,6 +208,56 @@ def run_doctor(
                             "Run `retrace init`, a new run, or `retrace doctor --fix`; keep .retrace out of Git.",
                         )
                     )
+
+    state_dir = root / STATE_DIR
+    if (
+        os.name != "nt"
+        and state_dir.is_dir()
+        and not state_dir.is_symlink()
+        and (state_dir / RUNS_DIR).is_dir()
+        and not (state_dir / RUNS_DIR).is_symlink()
+    ):
+        loose: list[str] = []
+        targets = [state_dir, state_dir / RUNS_DIR]
+        for target in targets:
+            try:
+                mode = stat.S_IMODE(target.stat().st_mode)
+            except OSError:
+                continue
+            if mode & 0o077:
+                loose.append(str(target.relative_to(root)))
+        if loose:
+            if fix:
+                for target in targets:
+                    try:
+                        os.chmod(target, 0o700)
+                    except OSError:
+                        pass
+                fixes.append("tightened .retrace permissions to 0700")
+                checks.append(
+                    _check(
+                        "state_permissions",
+                        "ok",
+                        "tightened .retrace and .retrace/runs permissions to 0700",
+                    )
+                )
+            else:
+                checks.append(
+                    _check(
+                        "state_permissions",
+                        "warn",
+                        f"state directories are accessible by other users: {', '.join(loose)}",
+                        "Run `retrace doctor --fix` or `chmod 700 .retrace .retrace/runs` to keep run logs private.",
+                    )
+                )
+        else:
+            checks.append(
+                _check(
+                    "state_permissions",
+                    "ok",
+                    ".retrace and .retrace/runs permissions are private (0700)",
+                )
+            )
 
     probe = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     try:

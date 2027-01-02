@@ -84,6 +84,20 @@ class DesktopHubTests(unittest.TestCase):
             payload = json.loads(response.read().decode("utf-8"))
         self.assertEqual(payload["run_count"], 3)
 
+    def test_desktop_schedule_endpoint_generates_commands(self) -> None:
+        with self._post(
+            "/api/schedule",
+            {"at": "03:15", "notify": "https://example.com/hook"},
+            self.app.token,
+        ) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+        self.assertEqual(payload["schedule"]["at"], "03:15")
+        self.assertIn("crontab -e", payload["text"])
+        self.assertIn("--notify https://example.com/hook", payload["text"])
+        with self.assertRaises(urllib.error.HTTPError) as ctx:
+            self._post("/api/schedule", {"at": "25:00"}, self.app.token)
+        self.assertEqual(ctx.exception.code, 400)
+
     def test_home_page_is_chinese_and_token_guarded(self) -> None:
         with self._get("/") as response:
             html = response.read().decode("utf-8")
@@ -94,6 +108,8 @@ class DesktopHubTests(unittest.TestCase):
         self.assertIn("选择文件夹并打开", html)
         self.assertIn("检查新版本", html)
         self.assertIn("刷新最近的运行", html)
+        self.assertIn('id="scheduleTask"', html)
+        self.assertIn("定时运行与失败提醒", html)
         self.assertEqual(html.count('id="taskCommands"'), 1)
         self.assertEqual(self.app.state()["can_pick_folder"], os.name == "nt")
         with self.assertRaises(urllib.error.HTTPError) as ctx:

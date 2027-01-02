@@ -146,7 +146,7 @@ class BrowserSmokeTests(unittest.TestCase):
                         self.assertFalse(hub_page.locator("#onboard").is_visible())
                         self.assertEqual(
                             hub_page.locator(".card .num").all_inner_texts(),
-                            ["01", "02", "03", "04", "05"],
+                            ["01", "02", "03", "04", "05", "06"],
                         )
                         self.assertIn(
                             "共 5 次运行",

@@ -369,8 +369,8 @@ class RegressionTests(unittest.TestCase):
     def test_readme_lead_and_self_use_backup_example(self) -> None:
         zh = (ROOT / "README.md").read_text(encoding="utf-8")
         en = (ROOT / "README.en.md").read_text(encoding="utf-8")
-        self.assertIn("脚本和定时任务的“运行记录本”", zh)
-        self.assertIn("Your run logbook for scripts and scheduled tasks", en)
+        self.assertIn("跑完脚本，不用再翻终端记录", zh)
+        self.assertIn("Stop digging through terminal scrollback", en)
         self.assertIn("examples/daily-backup", zh)
         example = ROOT / "examples" / "daily-backup"
         project_root, manifest = load_manifest(example / "retrace.json")

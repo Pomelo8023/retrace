@@ -40,6 +40,7 @@ from .core import (
 )
 from .report import render_report
 from .resources import resource_dir
+from .schedule import build_schedule, format_schedule_text
 from .stats import compute_stats, directory_size
 from .ui_server import create_ui_server, host_header_allowed
 from .verify import verify_run as verify_run_integrity
@@ -742,6 +743,33 @@ class DesktopApp:
         finally:
             shutil.rmtree(temp_dir, ignore_errors=True)
 
+    def schedule_task(self, at: Any, notify: Any = "") -> dict[str, Any]:
+        """Generate cron/schtasks commands for the current project manifest."""
+        if not isinstance(at, str) or not at.strip():
+            raise RetraceError("请填写每天运行时间，例如 03:00")
+        if notify is None:
+            notify = ""
+        if not isinstance(notify, str):
+            raise RetraceError("通知地址必须是文本")
+        notify_text = notify.strip()
+        if len(notify_text) > 2048:
+            raise RetraceError("通知地址过长")
+        with self._lock:
+            manifest_path = self.current_project / "retrace.json"
+            if manifest_path.is_symlink() or not manifest_path.is_file():
+                raise RetraceError(
+                    "当前项目没有 retrace.json；请先运行一次任务，或打开包含 retrace.json 的项目。"
+                )
+            try:
+                payload = build_schedule(
+                    manifest_path,
+                    at=at.strip(),
+                    notify=[notify_text] if notify_text else [],
+                )
+            except RetraceError as exc:
+                raise RetraceError(f"生成计划任务失败：{exc}") from exc
+        return {"schedule": payload, "text": format_schedule_text(payload)}
+
     def verify_run(self, run_id: Any) -> dict[str, Any]:
         """Check one run's recorded hashes, logs and content seal."""
         if not isinstance(run_id, str) or not run_id.strip():
@@ -959,6 +987,10 @@ class DesktopHandler(BaseHTTPRequestHandler):
                         payload.get("commands"),
                         payload.get("record_logs", True),
                     )
+                )
+            if path == "/api/schedule":
+                return self._send_json(
+                    self.app.schedule_task(payload.get("at"), payload.get("notify"))
                 )
             if path == "/api/lan":
                 enabled = payload.get("enabled")

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import codecs
 import re
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -9,8 +10,11 @@ from typing import Any
 
 from .core import RetraceError, list_runs, run_directory, run_summary
 
+# Kept for backwards compatibility with callers that import the old constant.
 MAX_LOG_BYTES = 256 * 1024
+SEARCH_CHUNK_BYTES = 1024 * 1024
 MAX_LIMIT = 500
+MAX_QUERY_CHARS = 4096
 _WHITESPACE_RE = re.compile(r"\s+")
 _SINCE_RE = re.compile(r"^(\d+)([mhd])$", re.IGNORECASE)
 
@@ -119,6 +123,59 @@ def _inspect_field(
             snippets.append({"field": label, "snippet": snippet})
 
 
+def _scan_log(
+    path: Path,
+    label: str,
+    state: tuple[list[str], set[str], list[dict[str, str]], bool, int],
+) -> None:
+    """Stream a log in chunks so matches near the tail are never skipped.
+
+    Keeps a small overlap between chunks so a query or context window that
+    straddles a chunk boundary is still found. Memory stays bounded by the
+    chunk size even for multi-GB logs.
+    """
+    terms, found_terms, snippets, collect_snippets, context = state
+    if not terms:
+        return
+    max_term = max(len(term) for term in terms)
+    overlap = max(2048, max_term + context * 3 + 16)
+    decoder = codecs.getincrementaldecoder("utf-8")("replace")
+    carry = ""
+    seen_snippets = {item.get("snippet") for item in snippets}
+    try:
+        handle = path.open("rb")
+    except OSError:
+        return
+    with handle:
+        while True:
+            chunk = handle.read(SEARCH_CHUNK_BYTES)
+            if not chunk:
+                break
+            text = carry + decoder.decode(chunk)
+            lowered = text.lower()
+            present = [term for term in terms if term in lowered]
+            if present:
+                found_terms.update(present)
+                if collect_snippets and len(snippets) < 3:
+                    snippet = _snippet(text, present, context)
+                    if snippet and snippet not in seen_snippets:
+                        snippets.append({"field": label, "snippet": snippet})
+                        seen_snippets.add(snippet)
+            carry = text[-overlap:] if len(text) > overlap else text
+        tail = decoder.decode(b"", final=True)
+        if tail:
+            text = carry + tail
+            lowered = text.lower()
+            present = [term for term in terms if term in lowered]
+            if present:
+                found_terms.update(present)
+                if collect_snippets and len(snippets) < 3:
+                    snippet = _snippet(text, present, context)
+                    if snippet and snippet not in seen_snippets:
+                        snippets.append({"field": label, "snippet": snippet})
+                        seen_snippets.add(snippet)
+
+
 def search_runs(
     project_root: Path | str,
     query: str,
@@ -135,6 +192,10 @@ def search_runs(
         raise RetraceError(f"project directory not found: {root}")
     if not isinstance(query, str) or not query.strip():
         raise RetraceError("search query must not be empty")
+    if len(query) > MAX_QUERY_CHARS:
+        raise RetraceError(
+            f"search query is too long (maximum {MAX_QUERY_CHARS} characters)"
+        )
     if status is not None and status not in ("passed", "failed", "running"):
         raise RetraceError(f"invalid status filter: {status}")
     if (
@@ -197,9 +258,7 @@ def search_runs(
                 for stream in ("stdout", "stderr"):
                     path = _log_path(run_dir, step, stream)
                     if path is not None:
-                        _inspect_field(
-                            f"step {step_id} · {stream}", _read_log(path), state
-                        )
+                        _scan_log(path, f"step {step_id} · {stream}", state)
                     if len(found_terms) >= len(terms) and (
                         not collect_snippets or len(snippets) >= 3
                     ):

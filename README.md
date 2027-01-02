@@ -66,7 +66,7 @@
    也可以直接打开这个固定链接：<https://github.com/Pomelo8023/retrace/releases/latest/download/Retrace.exe>
 2. **双击运行**：浏览器会自动打开中文桌面控制台（地址形如 `http://127.0.0.1:xxxxx/`）。首次打开首页顶部会有「第一次用？三步就够」的引导，照做即可，点「知道了」后不再出现。如果 Windows 弹出“已保护你的电脑”，点 **更多信息 → 仍要运行** 即可——这是未购买代码签名证书的开源 exe 的常见提示。桌面版已经打开时再次双击，会直接打开正在运行的页面，不会重复启动多个后台服务。
 3. **先看示例**：点击 **打开示例运行记录**。里面内置了 3 次运行：一次通过、一次失败、一次重跑修复，左侧是运行列表，右侧能看步骤、日志、退出码、输入输出哈希和重跑来源。
-4. **跑自己的任务**：回到首页，在 **写两行命令，立即运行** 里每一行填一条命令（例如 `echo 你好 > hello.txt`），需要时勾选 **隐私模式**（不保存输出日志），点 **开始运行并查看**；也可以在第 3 张卡片点 **选择文件夹并打开**（Windows 会弹出系统文件夹选择器），或直接粘贴已有项目文件夹路径。跑完后第 5 张卡片 **最近的运行** 会列出这次运行，点一下直接打开详情；任务结束会自动定位到本次运行，如果失败会直接打开失败步骤并标出失败信息，改好命令再点一次即可重试。下次双击 `Retrace.exe` 会自动回到上次打开的项目。用完后点首页右上角的 **退出桌面版**。
+4. **跑自己的任务**：回到首页，在 **写两行命令，立即运行** 里每一行填一条命令（例如 `echo 你好 > hello.txt`），需要时勾选 **隐私模式**（不保存输出日志），点 **开始运行并查看**；也可以在第 3 张卡片点 **选择文件夹并打开**（Windows 会弹出系统文件夹选择器），或直接粘贴已有项目文件夹路径。跑完后第 6 张卡片 **最近的运行** 会列出这次运行，点一下直接打开详情；任务结束会自动定位到本次运行，如果失败会直接打开失败步骤并标出失败信息，改好命令再点一次即可重试。下次双击 `Retrace.exe` 会自动回到上次打开的项目。用完后点首页右上角的 **退出桌面版**。
 
 - **数据存在哪？** 只保存在你电脑的 `%LOCALAPPDATA%\Retrace\workspace`，不会上传到任何服务器。
 - **为什么没有黑框框？** 桌面版使用 Windows 图形程序模式启动；运行记录、日志和查看器都在浏览器里用中文呈现。
@@ -104,7 +104,7 @@
 
 ## 界面预览
 
-### 桌面控制台 · 中文首页，五张卡片完成所有操作
+### 桌面控制台 · 中文首页，六张卡片完成所有操作
 
 <p align="center">
   <img src="docs/images/desktop-hub.png" width="960" alt="Retrace 中文桌面控制台：打开示例、写命令运行任务、打开已有项目、手机访问开关">
@@ -147,7 +147,7 @@
 
 | 场景 | 核心能力 |
 | :--- | :--- |
-| **小白桌面版** | 双击 `Retrace.exe` 打开中文控制台；内置 3 次示例运行；不用命令行就能填写多步骤任务并运行；Windows 可直接用文件夹选择器打开已有项目，并自动记住上次项目；可一键开启手机只读访问；首页 **最近的运行** 最多列出最近 50 条，支持按任务名 / 运行 ID / 失败步骤搜索、按通过 / 失败 / 运行中筛选、手动刷新、一键校验完整性、点一下直接打开，并汇总运行数、通过率、失败次数与最常失败步骤；失败步骤会明确标出，改命令即可重试；重复双击不会启动多个实例。 |
+| **小白桌面版** | 双击 `Retrace.exe` 打开中文控制台；内置 3 次示例运行；不用命令行就能填写多步骤任务并运行；Windows 可直接用文件夹选择器打开已有项目，并自动记住上次项目；可一键开启手机只读访问；新增「定时运行与失败提醒」卡片，选好每天运行时间和通知地址就能生成 Linux cron / Windows 计划任务命令；首页 **最近的运行** 最多列出最近 50 条，支持按任务名 / 运行 ID / 失败步骤搜索、按通过 / 失败 / 运行中筛选、手动刷新、一键校验完整性、点一下直接打开，并汇总运行数、通过率、失败次数与最常失败步骤；失败步骤会明确标出，改命令即可重试；重复双击不会启动多个实例。 |
 | **记录与追溯** | `retrace run` 按顺序执行步骤，失败即停；记录命令、耗时、退出码、stdout/stderr、声明的输入输出与 SHA-256，状态保存在 `.retrace/runs/<run-id>/`。不想写 manifest 时可直接用 `retrace record -- <命令>`（支持 `--name` / `--label` / `--redact` / `--no-logs` / `--dry-run`）记录一条命令。 |
 | **对比与重跑** | 查看器内点击 **对比** 直接打开双运行对比页（标签变化、步骤增减、命令与日志摘要差异）；`retrace diff` 语义比较两次运行；`retrace rerun --from` 从指定步骤继续重跑，并记录重跑来源；`retrace export` 把整次运行打包成 zip，`retrace import` 安全导入运行包（桌面首页“最近的运行”卡片也支持“导入运行包…”直接选择 zip）。 |
 | **运行完整性校验** | `retrace verify [run-id] [--json]` 重新计算运行记录中声明的输入/输出文件 SHA-256 与大小，校验 manifest、stdout/stderr 日志哈希以及 `.seal.json` 内容封条；全部一致返回 0，文件被改动、缺失、多余或路径异常时列出问题并返回 1，旧版本没有封条但内容一致的记录仍可校验。 |
@@ -155,16 +155,17 @@
 | **标签与分支** | `retrace run --label KEY=VALUE`（或 `--tag`）给运行打标签；`retrace branch <run-id> --reason "..."` 从任意运行派生一次新运行并继承标签，记录 `parent_run_id` 与 `branch_reason`；`retrace list/search --label` 按标签过滤；`diff` 单独列出标签变化。 |
 | **日志脱敏与隐私模式** | 默认对 GitHub / AWS / Slack / OpenAI 风格令牌、`Bearer`、URL 账号密码与 `password=/token=/secret=` 等赋值自动替换为 `[REDACTED]`；普通模式下命令运行期间按完整行/块流式脱敏后再写盘，步骤结束后再做一次完整扫描兜底；可用 `--redact <正则>` 或 manifest 的 `"redact"` 增加规则。更严格时使用 `retrace run --no-logs`、manifest `"record_logs": false` 或桌面版“隐私模式”复选框：不保存 stdout/stderr，仍保留命令、退出码、耗时、输入输出哈希与对比能力；查看器、离线报告和 MCP 会明确提示日志未保存。 |
 | **自动重跑与补全** | `retrace watch retrace.json` 轮询监听 manifest、步骤 `inputs` 与 `--path` 文件，变化后自动重跑；`retrace completion bash\|zsh\|fish\|powershell` 输出对应 shell 的补全脚本。 |
-| **搜索与整理** | `retrace search` 在运行 ID、命令、stdout、stderr 里全文搜索（可按状态 / 时间过滤、输出 JSON）；`retrace list --status/--limit/--json` 快速筛选；`retrace stats` 汇总成功率、失败步骤、耗时和磁盘占用（`--json` 供脚本读取）；`retrace prune --keep N` 清理旧运行（默认先确认，脚本可加 `--yes`，`--dry-run` 只预览）；`retrace run --dry-run` 只打印执行计划，不运行任何命令。 |
-| **AI Agent 只读接口** | `retrace mcp --project .` 通过标准输入输出提供 MCP 工具：列出运行、读取详情、读取步骤日志（分页 / 末尾模式）、对比两次运行、搜索日志；只读、不会执行命令，可直接配置到 Claude Code / Cursor / Codex 等支持 MCP 的客户端。`retrace mcp --project . --install` 会写入/合并项目级 `.mcp.json`（已有文件需 `--force`），一键接入支持项目级配置的客户端；仓库根目录还提供 `action.yml`，可在 GitHub Actions 中运行任务并自动上传离线报告与运行包。 |
+| **搜索与整理** | `retrace search` 在运行 ID、命令、stdout、stderr 里全文搜索（分块流式读取完整日志，日志尾部和大文件不再有 256 KiB 盲区；可按状态 / 时间过滤、输出 JSON）；`retrace list --status/--limit/--json` 快速筛选；`retrace stats` 汇总成功率、失败步骤、耗时和磁盘占用（`--json` 供脚本读取）；`retrace prune --keep N --max-size 500MB` 按数量或总大小清理旧运行（默认先确认，脚本可加 `--yes`，`--dry-run` 只预览）；`retrace run --dry-run` 只打印执行计划，不运行任何命令。 |
+| **失败分诊、通知与定时守护** | 失败时自动找同一任务上一次成功运行作为基线：`retrace last-good <run-id>` 直接查看差异，查看器失败运行详情新增「对比上次成功」按钮；`retrace report <run-id> --last-good --format md` 导出可贴 Issue 的 Markdown 故障报告（含失败步骤、命令、错误、日志尾部、基线对比与修复建议）。`retrace run/record/rerun/branch --notify URL` 或 manifest 顶层 `"notify"` 支持失败/恢复通知（HTTP/HTTPS webhook、Slack、Discord、ntfy）；`retrace guard retrace.json --max-age 26h --notify URL` 检查定时任务是否按时成功，配合 `retrace schedule retrace.json --at 03:00 --notify URL` 生成 Linux cron 与 Windows 计划任务命令，定时任务不再静默失败。 |
+| **AI Agent 只读接口** | `retrace mcp --project .` 通过标准输入输出提供八个 MCP 工具：列出运行、读取详情、读取步骤日志（分页 / 末尾模式）、对比两次运行、搜索日志、失败上下文、校验运行完整性、运行统计；只读、不会执行命令，可直接配置到 Claude Code / Cursor / Codex 等支持 MCP 的客户端。`retrace mcp --project . --install` 会写入/合并项目级 `.mcp.json`（已有文件需 `--force`），一键接入支持项目级配置的客户端；仓库根目录还提供 `action.yml`，可在 GitHub Actions 中运行任务并自动上传离线报告与运行包。 |
 | **本地中文查看器** | 深色玻璃拟态、中文界面：运行关键词搜索、状态与标签筛选、摘要卡、步骤时间线、日志/哈希/原始记录；日志支持搜索高亮、复制、自动换行切换，超过 2 MiB 时可在 **开头 / 末尾** 两个 2 MiB 窗口间切换；ZIP 导出、5 秒静默刷新与键盘快捷键。 |
 | **离线 HTML 报告与对比** | `retrace report <run-id>` 生成单文件中文 HTML，内嵌运行记录与 stdout/stderr 日志（超长日志同样内嵌开头/末尾窗口并支持切换）；`retrace report <run-a> --compare <run-b>` 生成离线双运行对比报告，打开即自动显示对比弹窗，也可关闭弹窗后在左侧切换查看两次运行的完整记录；在线查看器的对比弹窗新增「导出对比报告」按钮，一键下载同样格式的 HTML。桌面版「最近的运行」也支持每条记录一键「导出报告」「校验完整性」，或点两次「加入对比」后导出离线对比报告，全程不用命令行。无需服务端或网络，双击即可打开，适合贴 Issue 或发给同事。 |
 | **本地优先与零依赖** | 运行时只用 Python 标准库，不引入第三方依赖；数据只写入项目里的 `.retrace/`，不会上传到任何服务；`init` / `run` 会自动写入 `.retrace/.gitignore`，避免把可能含敏感日志的运行记录误提交进 Git。 |
-| **新手体检** | `retrace doctor` 只读检查 Python、项目目录是否可写、`retrace.json` 是否有效、`.retrace` 与 `.gitignore` 状态、以及本地查看器端口是否被占用；全部通过返回 0，有失败返回 1，支持 `--json`。加 `--fix` 时只自动创建安全的 `.retrace/.gitignore`，不会改 manifest 或端口。 |
+| **新手体检** | `retrace doctor` 只读检查 Python、项目目录是否可写、`retrace.json` 是否有效、`.retrace` 与 `.gitignore` 状态、POSIX 下 `.retrace` 目录权限是否对其他用户开放、以及本地查看器端口是否被占用；全部通过返回 0，有失败返回 1，支持 `--json`。加 `--fix` 时只自动创建安全的 `.retrace/.gitignore` 并把过宽的 `.retrace` / `.retrace/runs` 权限收紧为 0700，不会改 manifest、命令或端口。 |
 | **只读与最小暴露面** | 运行记录查看器只有 `GET` 接口，默认监听 `127.0.0.1`；桌面控制 API 只监听本机并用随机令牌校验；日志路径限制在运行目录内，单次上限 2 MiB，并带 CSP、`nosniff`、`X-Frame-Options: DENY` 等安全头；查看器与桌面控制台只接受 `localhost` 或 IP 字面量 Host，拒绝陌生域名以防 DNS rebinding。 |
 
 > [!NOTE]
-> **适用范围**：v0.11 面向线性 shell 步骤和 cron 任务，任一步失败即停止。它不是 DAG 工作流平台，不做并行调度、容器隔离、账号体系或 SaaS；重跑/分支是便捷重跑，不会恢复缺失输入，也不会撤销副作用。普通脱敏会在命令运行期间流式写入已脱敏日志，并在步骤结束后完整扫描兜底；跨行自定义规则或超长无换行分块仍可能在结束扫描前短暂出现原文，因此它不是隔离沙箱，高敏感任务请直接使用 `--no-logs` / `"record_logs": false`。
+> **适用范围**：v0.12 面向线性 shell 步骤和 cron 任务，任一步失败即停止。它不是 DAG 工作流平台，不做并行调度、容器隔离、账号体系或 SaaS；重跑/分支是便捷重跑，不会恢复缺失输入，也不会撤销副作用。普通脱敏会在命令运行期间流式写入已脱敏日志，并在步骤结束后完整扫描兜底；跨行自定义规则或超长无换行分块仍可能在结束扫描前短暂出现原文，因此它不是隔离沙箱，高敏感任务请直接使用 `--no-logs` / `"record_logs": false`。
 
 ---
 
@@ -184,7 +185,7 @@ python3 -m retrace run examples/hello/retrace.json --dry-run
 python3 -m retrace search "hello" --project examples/hello --since 7d
 python3 -m retrace doctor --project examples/hello
 python3 -m retrace stats --project examples/hello
-python3 -m retrace prune --project examples/hello --keep 20 --dry-run
+python3 -m retrace prune --project examples/hello --keep 20 --max-size 500MB --dry-run
 python3 -m retrace run examples/hello/retrace.json --label stage=first --tag team=core
 python3 -m retrace list --project examples/hello --label stage=first
 source <(python3 -m retrace completion bash)   # 可选：当前 bash 会话临时启用补全
@@ -260,9 +261,29 @@ retrace completion powershell | Out-File -Append $PROFILE
 
 `watch` 默认忽略 `.git/`、`.retrace/`、`.venv/`、`node_modules/`、`build/`、`dist/` 等目录；尚不存在的已声明 `inputs` 也会被跟踪，文件创建后自动触发重跑；保存到一半的无效 manifest 等临时错误会打印提示并继续监听，不会让监听进程退出。`--max-runs N` 适合脚本测试，按 Ctrl+C 退出。
 
+### 失败分诊、通知与定时守护
+
+```bash
+# 失败后直接看“上次成功是什么样”，并生成可贴 Issue 的 Markdown 报告
+retrace last-good <run-id>
+retrace report <run-id> --last-good --format md -o incident.md
+
+# 失败/恢复时推送通知（可写进 manifest 顶层 "notify": "https://..." 或数组）
+retrace run retrace.json --notify https://hooks.slack.com/services/...
+echo "daily backup" | retrace record --project . --notify https://ntfy.sh/my-topic -- bash backup.sh
+
+# 检查任务最近 26h 内是否成功；不成功返回 1 并可推送告警
+retrace guard retrace.json --max-age 26h --notify https://ntfy.sh/my-topic
+
+# 生成 Linux cron 和 Windows 计划任务命令（每天 03:00 运行，05:00 自动 guard）
+retrace schedule retrace.json --at 03:00 --notify https://ntfy.sh/my-topic
+```
+
+通知只发送项目名、运行 ID、状态、失败步骤和错误摘要，不发送日志内容；网络失败不会影响运行记录本身。通知目标支持 `http://`、`https://` 和 `ntfy://host/topic`；Slack、Discord webhook 会自动使用对应消息格式。POSIX 系统上 `.retrace/` 目录会收紧为 0700，run JSON、日志和 manifest 副本为 0600。
+
 ### 给 AI 编程助手用：只读 MCP 服务
 
-`retrace mcp --project <项目目录>` 通过 stdio 提供五个只读工具：`retrace_list_runs`、`retrace_get_run`、`retrace_read_log`、`retrace_diff_runs`、`retrace_search_runs`。`retrace_read_log` 可按步骤 ID 或序号读取 stdout/stderr，支持 `offset` / `max_chars` 分页和 `tail` 末尾模式。它不会启动命令，也不会修改运行记录。
+`retrace mcp --project <项目目录>` 通过 stdio 提供八个只读工具：`retrace_list_runs`、`retrace_get_run`、`retrace_read_log`、`retrace_diff_runs`、`retrace_search_runs`、`retrace_failure_context`、`retrace_verify_run`、`retrace_stats`。`retrace_read_log` 可按步骤 ID 或序号读取 stdout/stderr，支持 `offset` / `max_chars` 分页和 `tail` 末尾模式；`retrace_failure_context` 直接返回失败步骤、日志尾部、上次成功基线与差异摘要。它不会启动命令，也不会修改运行记录。
 
 在支持 MCP 的客户端（Claude Code、Cursor、Codex 等）里添加：
 
@@ -340,13 +361,13 @@ retrace verify --project .
 
 前往 [GitHub Releases 最新版](https://github.com/Pomelo8023/retrace/releases/latest)，在 **Assets** 中下载：
 
-- `retrace_local-0.11.0-py3-none-any.whl` —— 安装包
-- `retrace_local-0.11.0.tar.gz` —— 源码包
+- `retrace_local-0.12.0-py3-none-any.whl` —— 安装包
+- `retrace_local-0.12.0.tar.gz` —— 源码包
 
 安装并验证：
 
 ```bash
-python3 -m pip install retrace_local-0.11.0-py3-none-any.whl
+python3 -m pip install retrace_local-0.12.0-py3-none-any.whl
 retrace --version
 retrace init ./demo
 retrace run ./demo/retrace.json
@@ -483,7 +504,7 @@ Make、just、Task 是任务运行器，擅长“把命令跑起来”；cron �
 
 <br>
 
-不会。Retrace 不发起任何网络请求：运行记录写在项目的 `.retrace/runs/<run-id>/` 里，运行记录查看器默认只监听 `127.0.0.1`，离线报告是单个 HTML 文件。手机访问只在你手动开启后，在当前局域网内临时提供只读页面，需要用带临时访问令牌的链接进入。注意：被执行的命令本身可能访问网络，这是脚本自己的行为；Retrace 自带的脱敏规则见上文，敏感项目仍建议在脚本里过滤输出并审查再分享。
+默认不会。运行记录写在项目的 `.retrace/runs/<run-id>/` 里，运行记录查看器默认只监听 `127.0.0.1`，离线报告是单个 HTML 文件。只有你显式配置 `--notify URL`、manifest `"notify"` 或 `guard --notify` 时，Retrace 才会向指定地址发送运行元数据摘要（项目名、运行 ID、状态、失败步骤、错误摘要，不含日志）；通知 URL 会保存在本次运行的 manifest 副本中，分享前请先检查并移除 webhook 密钥。手机访问只在你手动开启后，在当前局域网内临时提供只读页面，需要用带临时访问令牌的链接进入。注意：被执行的命令本身可能访问网络，这是脚本自己的行为；Retrace 自带的脱敏规则见上文，敏感项目仍建议在脚本里过滤输出并审查再分享。
 
 </details>
 

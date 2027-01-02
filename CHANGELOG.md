@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.12.0
+
+面向“定时任务失败不再是黑盒”的故障分诊与主动告警版本：
+
+- **搜索完整日志，消除尾段盲区**：`retrace search` 改为分块流式扫描完整 stdout/stderr（块间保留重叠窗口），日志尾部超过 256 KiB 的关键词不再漏搜，同时保持内存占用有界；仍支持状态、时间、标签过滤与 JSON 输出。
+- **失败分诊与上次成功对比**：新增 `retrace last-good <run-id>`，自动寻找同一任务上一次通过运行并给出差异、变化步骤、环境变化与修复建议；新增 `retrace report <run-id> --last-good --format md`，导出可贴 Issue 的中文 Markdown 故障报告（失败步骤、命令、错误、输入输出哈希、日志尾部、基线对比与建议）；查看器失败运行详情新增「对比上次成功」按钮，对应只读接口 `/api/runs/<id>/last-good`。
+- **失败/恢复通知与定时守护**：`run` / `record` / `rerun` / `branch` 新增可重复 `--notify URL`，manifest 顶层支持 `"notify": "URL"` 或数组；失败与恢复时尽力推送通知（通用 webhook、Slack、Discord、ntfy），只发送项目名、运行 ID、状态、失败步骤与错误摘要，不发送日志，网络失败不影响运行记录。新增 `retrace guard retrace.json --max-age 26h [--notify URL]`，超过允许间隔没有成功运行即返回 1 并告警；新增 `retrace schedule retrace.json --at 03:00 [--notify URL]`，生成可直接粘贴的 Linux cron 与 Windows 计划任务命令（运行 + 守护检查）。
+- **状态占用与权限加固**：`retrace prune` 新增 `--max-size 500MB`，按运行目录总大小从最旧开始清理并始终保留最新一次运行，返回释放空间；POSIX 上自动把 `.retrace/` 与运行/步骤目录收紧为 0700，run JSON、日志与 manifest 副本为 0600，`write_json` 临时文件同样为 0600；`retrace doctor` 新增 POSIX 状态目录权限检查，旧目录权限过宽时告警，`--fix` 可收紧为 0700。
+- **AI Agent 工具扩展**：MCP 只读工具从 5 个扩展到 8 个，新增 `retrace_failure_context`（失败步骤+日志尾部+上次成功基线+差异）、`retrace_verify_run`（校验运行完整性）、`retrace_stats`（运行统计）。
+- **边界与健壮性修正**：`schedule` 与 `mcp --install` 共用可执行文件前缀探测，Windows 免安装版会优先指向同目录 `retrace-cli.exe`，不再生成无效的 `Retrace.exe -m retrace` 命令；`prune --max-size` 与 `--keep 0` 同时使用时返回明确参数错误（避免绕过“至少保留最新一次运行”）；通知 URL 拒绝控制字符与引号，搜索查询限制最大 4096 字符。
+- **桌面控制台定时卡片**：新增第 05 张「定时运行与失败提醒」卡片，选择每天运行时间并可选填通知地址，即可在界面内生成 Linux cron 与 Windows 计划任务命令并一键复制，无需手写命令行；切换项目时自动清空旧命令。
+- **补全与文档**：shell 补全同步 `last-good`、`guard`、`schedule` 及新选项；README / README.en 补充新功能说明与示例，并修正“完全不联网”的过期 FAQ（现在明确只有显式配置通知才向指定 URL 发送元数据摘要，且通知 URL 会保存在 manifest 副本中）；SECURITY.md 增加通知与 webhook URL 边界说明；修正 `docs/non-goals.md` 中关于脱敏和 Windows 进程树清理的过期描述；版本号统一升级到 0.12.0。
+- **测试**：新增 `tests/test_v012_features.py` 覆盖大日志尾段与跨块搜索、失败分诊/CLI/UI 接口、Markdown 报告、通知失败与恢复、guard 新鲜度、prune 按大小清理、POSIX 权限、MCP 新工具、schedule 命令；全套 149 项测试与 Ruff 检查通过。
+
 ## 0.11.0
 
 安全加固、手机访问与桌面稳定性收口版本：

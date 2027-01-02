@@ -314,6 +314,9 @@ class RetraceProductFeatureTests(unittest.TestCase):
                 "retrace_diff_runs",
                 "retrace_search_runs",
                 "retrace_read_log",
+                "retrace_failure_context",
+                "retrace_verify_run",
+                "retrace_stats",
             },
         )
 

@@ -11,6 +11,7 @@ from typing import Any, TextIO
 from .core import (
     RETRACE_VERSION,
     RetraceError,
+    build_cli_command_prefix,
     diff_runs,
     list_runs,
     load_run,
@@ -18,6 +19,11 @@ from .core import (
     run_summary,
 )
 from .search import search_runs
+from .triage import (
+    DEFAULT_CONTEXT_LOG_CHARS,
+    MAX_CONTEXT_LOG_CHARS,
+    failure_context,
+)
 
 DEFAULT_PROTOCOL_VERSION = "2025-06-18"
 MAX_LIST_LIMIT = 100
@@ -156,6 +162,61 @@ TOOLS: list[dict[str, Any]] = [
                 },
             },
             "required": ["query"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "retrace_failure_context",
+        "description": "Failure-first triage for one run: failed step, error, redacted stderr/stdout tails, previous successful baseline, semantic diff highlights and next steps. Read-only.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "run_id": {"type": "string", "description": "Recorded run id."},
+                "max_log_chars": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": MAX_CONTEXT_LOG_CHARS,
+                    "default": DEFAULT_CONTEXT_LOG_CHARS,
+                    "description": "Maximum characters to return from each log tail.",
+                },
+                "project": {
+                    "type": "string",
+                    "description": "Project directory override.",
+                },
+            },
+            "required": ["run_id"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "retrace_verify_run",
+        "description": "Verify the content seal, hashes and file integrity of one run or all runs. Read-only.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "run_id": {
+                    "type": "string",
+                    "description": "Optional recorded run id; omit to verify all runs.",
+                },
+                "project": {
+                    "type": "string",
+                    "description": "Project directory override.",
+                },
+            },
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "retrace_stats",
+        "description": "Return aggregate run counts, pass rate, failed steps and storage usage for a project. Read-only.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "project": {
+                    "type": "string",
+                    "description": "Project directory override.",
+                },
+            },
             "additionalProperties": False,
         },
     },
@@ -351,6 +412,31 @@ def _call_tool(name: str, args: dict[str, Any], default_project: Path) -> Any:
             limit=_limit(args.get("limit"), 10, 50),
             context=80,
         )
+    if name == "retrace_failure_context":
+        run_id = args.get("run_id")
+        if not isinstance(run_id, str) or not run_id.strip():
+            raise RetraceError("run_id is required")
+        max_chars = _integer(
+            args.get("max_log_chars"),
+            DEFAULT_CONTEXT_LOG_CHARS,
+            0,
+            MAX_CONTEXT_LOG_CHARS,
+            "max_log_chars",
+        )
+        return failure_context(project, run_id, max_log_chars=max_chars)
+    if name == "retrace_verify_run":
+        from .verify import verify_run, verify_runs
+
+        run_id = args.get("run_id")
+        if run_id is not None and (not isinstance(run_id, str) or not run_id.strip()):
+            raise RetraceError("run_id must be a non-empty string")
+        if run_id is not None:
+            return verify_run(project, run_id)
+        return verify_runs(project, None)
+    if name == "retrace_stats":
+        from .stats import compute_stats
+
+        return compute_stats(project)
     raise RetraceError(f"unknown tool: {name}")
 
 
@@ -390,7 +476,7 @@ def handle_message(message: Any, default_project: Path) -> dict[str, Any] | None
                     "protocolVersion": version,
                     "capabilities": {"tools": {"listChanged": False}},
                     "serverInfo": {"name": "retrace", "version": RETRACE_VERSION},
-                    "instructions": "Read-only access to local Retrace runs. Start with retrace_list_runs or retrace_search_runs, then inspect with retrace_get_run, retrace_read_log or compare with retrace_diff_runs.",
+                    "instructions": "Read-only access to local Retrace runs. Start with retrace_list_runs or retrace_search_runs, then use retrace_failure_context for failure triage, inspect with retrace_get_run/retrace_read_log/retrace_diff_runs, and check integrity with retrace_verify_run.",
                 },
             )
         if method == "ping":
@@ -437,13 +523,11 @@ def handle_message(message: Any, default_project: Path) -> dict[str, Any] | None
 def build_mcp_server_config(default_project: Path) -> dict[str, object]:
     """Return a project-local MCP client config entry for Retrace."""
     root = Path(default_project).expanduser().resolve()
-    if getattr(sys, "frozen", False):
-        command = str(Path(sys.executable).resolve())
-        args = ["mcp", "--project", str(root)]
-    else:
-        command = sys.executable
-        args = ["-m", "retrace", "mcp", "--project", str(root)]
-    return {"command": command, "args": args}
+    prefix = build_cli_command_prefix()
+    return {
+        "command": prefix[0],
+        "args": [*prefix[1:], "mcp", "--project", str(root)],
+    }
 
 
 def install_mcp_config(default_project: Path, *, force: bool = False) -> Path:

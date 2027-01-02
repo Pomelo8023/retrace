@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import shlex
 import sys
 import tempfile
@@ -32,13 +33,50 @@ from .core import (
     run_summary,
 )
 from .doctor import run_doctor
+from .notify import dispatch_notifications, normalize_notify_targets
 from .redact import build_rules
-from .report import render_report
+from .report import render_markdown_report, render_report
+from .schedule import build_schedule, format_schedule_text
 from .search import search_runs
 from .stats import compute_stats
+from .triage import find_last_good_run, guard_status, last_good_context
 from .ui_server import serve_ui
 from .verify import verify_runs
 from .watch import watch_manifest, watched_files
+
+_SIZE_RE = re.compile(r"^\s*(\d+(?:\.\d+)?)\s*([kmgt]?i?b?)?\s*$", re.IGNORECASE)
+
+
+def _parse_size_bytes(raw: str | None) -> int | None:
+    if raw is None:
+        return None
+    match = _SIZE_RE.match(str(raw))
+    if not match:
+        raise RetraceError(f"invalid size: {raw!r} (use e.g. 500MB, 1GB)")
+    try:
+        amount = float(match.group(1))
+    except ValueError as exc:
+        raise RetraceError(f"invalid size: {raw!r}") from exc
+    unit = (match.group(2) or "b").lower()
+    multipliers = {
+        "b": 1,
+        "k": 1024,
+        "kb": 1024,
+        "kib": 1024,
+        "m": 1024**2,
+        "mb": 1024**2,
+        "mib": 1024**2,
+        "g": 1024**3,
+        "gb": 1024**3,
+        "gib": 1024**3,
+        "t": 1024**4,
+        "tb": 1024**4,
+        "tib": 1024**4,
+    }
+    value = int(amount * multipliers.get(unit, 0))
+    if value <= 0:
+        raise RetraceError("size must be greater than zero")
+    return value
 
 
 def _fmt_status(status: str) -> str:
@@ -286,12 +324,17 @@ def cmd_record(args: argparse.Namespace) -> int:
     }
     if args.no_logs:
         manifest_data["record_logs"] = False
+    notify_targets = normalize_notify_targets(args.notify, field="--notify")
+    if notify_targets:
+        manifest_data["notify"] = notify_targets
     if args.dry_run:
         print(
             f"Plan: {name} (1 step) — dry run, no command executed and no run record written."
         )
         print(f"Project: {project_root}")
         print(f"  [1/1] command: {command_text}")
+        if notify_targets:
+            print(f"  Notifications: {len(notify_targets)} target(s)")
         return 0
     try:
         with tempfile.TemporaryDirectory(prefix="retrace-record-") as temp_dir:
@@ -362,6 +405,7 @@ def cmd_run(args: argparse.Namespace) -> int:
         try:
             project_root, manifest = load_manifest(manifest_path)
             labels = _parse_label_args(args.labels)
+            notify_targets = normalize_notify_targets(args.notify, field="--notify")
             build_rules(list(manifest.get("redact") or []) + list(args.redact or []))
         except RetraceError as exc:
             print(f"error: {exc}", file=sys.stderr)
@@ -392,6 +436,8 @@ def cmd_run(args: argparse.Namespace) -> int:
             print(
                 "Logs: omitted (privacy mode; exit codes, timing and hashes are kept)"
             )
+        if notify_targets or manifest.get("notify"):
+            print("Notifications: enabled on failure/recovery")
         for index, step in enumerate(steps, start=1):
             print(
                 f"  [{index}/{len(steps)}] {step.get('id', '?')}: {step.get('run', '-')}"
@@ -415,6 +461,7 @@ def cmd_run(args: argparse.Namespace) -> int:
             labels=labels,
             redact_patterns=args.redact or None,
             record_logs=False if args.no_logs else None,
+            notify=args.notify or None,
         )
     except RetraceError as exc:
         print(f"error: {exc}", file=sys.stderr)
@@ -510,8 +557,14 @@ def cmd_search(args: argparse.Namespace) -> int:
 def cmd_prune(args: argparse.Namespace) -> int:
     try:
         project_root = _project_dir(args.project)
+        max_size_bytes = _parse_size_bytes(args.max_size)
         if not args.dry_run and not args.yes:
-            preview = prune_runs(project_root, keep=args.keep, dry_run=True)
+            preview = prune_runs(
+                project_root,
+                keep=args.keep,
+                max_size_bytes=max_size_bytes,
+                dry_run=True,
+            )
             count = len(preview["removed"])
             if count:
                 is_tty = bool(getattr(sys.stdin, "isatty", lambda: False)())
@@ -521,15 +574,25 @@ def cmd_prune(args: argparse.Namespace) -> int:
                         file=sys.stderr,
                     )
                     return 2
+                limit_note = (
+                    f", keeping under {_format_bytes(max_size_bytes)}"
+                    if max_size_bytes is not None
+                    else ""
+                )
                 print(
                     f"This will permanently remove {count} run(s); keeping the newest "
-                    f"{len(preview['kept'])} (keep={args.keep})."
+                    f"{len(preview['kept'])} (keep={args.keep}{limit_note})."
                 )
                 answer = input("Type yes to continue: ").strip().lower()
                 if answer not in ("y", "yes"):
                     print("Cancelled; nothing was removed.")
                     return 1
-        result = prune_runs(project_root, keep=args.keep, dry_run=args.dry_run)
+        result = prune_runs(
+            project_root,
+            keep=args.keep,
+            max_size_bytes=max_size_bytes,
+            dry_run=args.dry_run,
+        )
     except RetraceError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
@@ -537,9 +600,12 @@ def cmd_prune(args: argparse.Namespace) -> int:
         print(json.dumps(result, ensure_ascii=False, indent=2))
         return 0
     verb = "Would remove" if result["dry_run"] else "Removed"
+    size_note = ""
+    if result.get("freed_bytes"):
+        size_note = f", freeing {_format_bytes(result['freed_bytes'])}"
     print(
         f"{verb} {len(result['removed'])} run(s); keeping {len(result['kept'])} newest "
-        f"(keep={args.keep})."
+        f"(keep={args.keep}{size_note})."
     )
     for run_id in result["removed"]:
         print(f"  - {run_id}")
@@ -601,6 +667,104 @@ def cmd_diff(args: argparse.Namespace) -> int:
     return 0 if diff["identical"] else 1
 
 
+def cmd_last_good(args: argparse.Namespace) -> int:
+    try:
+        project_root = _project_dir(args.project)
+        context = last_good_context(project_root, args.run_id)
+    except RetraceError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    if args.json:
+        print(json.dumps(context, ensure_ascii=False, indent=2))
+        return 0
+    run = context["run"]
+    baseline = context.get("baseline")
+    print(f"Run {run.get('run_id')} ({run.get('status')})")
+    if baseline is None:
+        print("No earlier passed run for the same task was found.")
+        return 0
+    print(
+        f"Last good: {baseline.get('run_id')} "
+        f"({baseline.get('started_at')}, {baseline.get('step_count')} step(s))"
+    )
+    diff = context.get("diff")
+    if isinstance(diff, dict):
+        print_diff(diff)
+    for tip in context.get("advice") or []:
+        print(f"- {tip}")
+    return 0
+
+
+def cmd_guard(args: argparse.Namespace) -> int:
+    try:
+        manifest_path = Path(args.manifest).expanduser().resolve()
+        _, manifest = load_manifest(manifest_path)
+        project_root = (
+            Path(args.project).expanduser().resolve()
+            if args.project
+            else manifest_path.parent
+        )
+        result = guard_status(project_root, manifest_path, max_age=args.max_age)
+        targets = normalize_notify_targets(args.notify, field="--notify")
+        manifest_targets = normalize_notify_targets(
+            manifest.get("notify"), field="manifest.notify"
+        )
+        if not result["ok"] and (targets or manifest_targets):
+            summary_payload = {
+                "run_id": result.get("last_success_run_id") or "-",
+                "project": result.get("task"),
+                "status": "stale",
+                "checked_at": result.get("checked_at"),
+                "max_age": result.get("max_age"),
+                "error": (
+                    "最近一次成功运行已超过允许间隔"
+                    if result.get("last_success_run_id")
+                    else "还没有成功运行记录"
+                ),
+            }
+            result["notifications"] = dispatch_notifications(
+                [*manifest_targets, *targets], "stale", summary_payload
+            )
+    except RetraceError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    if args.json:
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+    elif result["ok"]:
+        print(
+            f"OK {result['task']}: last passed run {result['last_success_run_id']} "
+            f"at {result['last_success_at']} (max age {result['max_age']})"
+        )
+    else:
+        print(
+            f"STALE {result['task']}: no fresh passed run within {result['max_age']} "
+            f"(last success: {result.get('last_success_at') or 'never'})"
+        )
+        for item in result.get("notifications") or []:
+            if not item.get("ok"):
+                print(
+                    f"warning: notification to {item.get('target')} failed: "
+                    f"{item.get('error', item.get('status'))}",
+                    file=sys.stderr,
+                )
+    return 0 if result["ok"] else 1
+
+
+def cmd_schedule(args: argparse.Namespace) -> int:
+    try:
+        payload = build_schedule(
+            Path(args.manifest), at=args.at, notify=list(args.notify or [])
+        )
+    except RetraceError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    if args.json:
+        print(json.dumps(payload, ensure_ascii=False, indent=2))
+        return 0
+    print(format_schedule_text(payload))
+    return 0
+
+
 def cmd_rerun(args: argparse.Namespace) -> int:
     try:
         project_root = _project_dir(args.project)
@@ -613,6 +777,7 @@ def cmd_rerun(args: argparse.Namespace) -> int:
             labels=labels,
             redact_patterns=args.redact or None,
             record_logs=False if args.no_logs else None,
+            notify=args.notify or None,
         )
     except RetraceError as exc:
         print(f"error: {exc}", file=sys.stderr)
@@ -638,6 +803,7 @@ def cmd_branch(args: argparse.Namespace) -> int:
             labels=labels,
             redact_patterns=args.redact or None,
             record_logs=False if args.no_logs else None,
+            notify=args.notify or None,
         )
     except RetraceError as exc:
         print(f"error: {exc}", file=sys.stderr)
@@ -776,6 +942,11 @@ def cmd_doctor(args: argparse.Namespace) -> int:
 
 
 def cmd_report(args: argparse.Namespace) -> int:
+    if args.compare and args.last_good:
+        print(
+            "error: --compare and --last-good cannot be used together", file=sys.stderr
+        )
+        return 2
     if args.compare and not args.run_id:
         print(
             "error: --compare requires a base run id: retrace report RUN_A --compare RUN_B",
@@ -787,14 +958,25 @@ def cmd_report(args: argparse.Namespace) -> int:
         return 2
     try:
         project_root = _project_dir(args.project)
-        path = render_report(
-            project_root, args.run_id, args.output, compare_id=args.compare
-        )
+        compare_id = args.compare
+        if args.last_good:
+            baseline = find_last_good_run(project_root, args.run_id)
+            if baseline is None:
+                raise RetraceError("no earlier passed run found for this task")
+            compare_id = str(baseline["run_id"])
+        if args.format == "md":
+            path = render_markdown_report(
+                project_root, args.run_id, args.output, compare_id=compare_id
+            )
+        else:
+            path = render_report(
+                project_root, args.run_id, args.output, compare_id=compare_id
+            )
     except RetraceError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
-    if args.compare:
-        print(f"Compare report {args.run_id} vs {args.compare} -> {path}")
+    if compare_id:
+        print(f"Compare report {args.run_id} vs {compare_id} -> {path}")
     else:
         print(f"Report {args.run_id} -> {path}")
     return 0
@@ -952,6 +1134,13 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="privacy mode: do not save stdout/stderr; exit codes, timing and hashes are kept",
     )
+    run_parser.add_argument(
+        "--notify",
+        action="append",
+        default=[],
+        metavar="URL",
+        help="notify on failure/recovery via webhook, Slack or ntfy target (repeatable)",
+    )
     run_parser.set_defaults(func=cmd_run)
 
     record_parser = sub.add_parser(
@@ -982,6 +1171,13 @@ def build_parser() -> argparse.ArgumentParser:
         "--dry-run",
         action="store_true",
         help="print the command without executing it",
+    )
+    record_parser.add_argument(
+        "--notify",
+        action="append",
+        default=[],
+        metavar="URL",
+        help="notify on failure/recovery via webhook, Slack or ntfy target (repeatable)",
     )
     record_parser.add_argument(
         "command",
@@ -1059,6 +1255,10 @@ def build_parser() -> argparse.ArgumentParser:
     prune_parser.add_argument("--project", default=".", help="project directory")
     prune_parser.add_argument(
         "--keep", type=int, default=20, help="number of newest runs to keep"
+    )
+    prune_parser.add_argument(
+        "--max-size",
+        help="also remove the oldest runs until state is under this size (e.g. 500MB, 2GB)",
     )
     prune_parser.add_argument(
         "--dry-run", action="store_true", help="show what would be removed"
@@ -1170,6 +1370,36 @@ def build_parser() -> argparse.ArgumentParser:
     )
     diff_parser.set_defaults(func=cmd_diff)
 
+    last_good_parser = sub.add_parser(
+        "last-good", help="compare a run with the previous passed run of the same task"
+    )
+    last_good_parser.add_argument("run_id", help="run id to inspect")
+    last_good_parser.add_argument("--project", default=".", help="project directory")
+    last_good_parser.add_argument("--json", action="store_true", help="print JSON")
+    last_good_parser.set_defaults(func=cmd_last_good)
+
+    guard_parser = sub.add_parser(
+        "guard", help="check whether a task has a fresh successful run (stale watchdog)"
+    )
+    guard_parser.add_argument(
+        "manifest", nargs="?", default="retrace.json", help="path to retrace.json"
+    )
+    guard_parser.add_argument("--project", help="project directory override")
+    guard_parser.add_argument(
+        "--max-age",
+        default="26h",
+        help="maximum allowed age of the latest passed run (default: 26h)",
+    )
+    guard_parser.add_argument(
+        "--notify",
+        action="append",
+        default=[],
+        metavar="URL",
+        help="send a stale alert to this URL (repeatable)",
+    )
+    guard_parser.add_argument("--json", action="store_true", help="print JSON")
+    guard_parser.set_defaults(func=cmd_guard)
+
     rerun_parser = sub.add_parser("rerun", help="rerun a recorded manifest from a step")
     rerun_parser.add_argument("run_id", help="recorded run id to rerun from")
     rerun_parser.add_argument(
@@ -1201,6 +1431,13 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="privacy mode: do not save stdout/stderr for this attempt",
     )
+    rerun_parser.add_argument(
+        "--notify",
+        action="append",
+        default=[],
+        metavar="URL",
+        help="notify on failure/recovery via webhook, Slack or ntfy target (repeatable)",
+    )
     rerun_parser.set_defaults(func=cmd_rerun)
 
     branch_parser = sub.add_parser(
@@ -1229,6 +1466,13 @@ def build_parser() -> argparse.ArgumentParser:
         "--no-logs",
         action="store_true",
         help="privacy mode: do not save stdout/stderr for this attempt",
+    )
+    branch_parser.add_argument(
+        "--notify",
+        action="append",
+        default=[],
+        metavar="URL",
+        help="notify on failure/recovery via webhook, Slack or ntfy target (repeatable)",
     )
     branch_parser.set_defaults(func=cmd_branch)
 
@@ -1272,6 +1516,27 @@ def build_parser() -> argparse.ArgumentParser:
     )
     completion_parser.set_defaults(func=cmd_completion)
 
+    schedule_parser = sub.add_parser(
+        "schedule", help="print cron and Windows Task Scheduler entries for a task"
+    )
+    schedule_parser.add_argument(
+        "manifest", nargs="?", default="retrace.json", help="path to retrace.json"
+    )
+    schedule_parser.add_argument(
+        "--at",
+        default="03:00",
+        help="daily run time in 24-hour HH:MM (default: 03:00)",
+    )
+    schedule_parser.add_argument(
+        "--notify",
+        action="append",
+        default=[],
+        metavar="URL",
+        help="include this notification target in generated commands (repeatable)",
+    )
+    schedule_parser.add_argument("--json", action="store_true", help="print JSON")
+    schedule_parser.set_defaults(func=cmd_schedule)
+
     report_parser = sub.add_parser(
         "report", help="write a single-file offline HTML report"
     )
@@ -1281,7 +1546,18 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="RUN_ID",
         help="include a two-run comparison with this second run id",
     )
-    report_parser.add_argument("-o", "--output", help="output .html path or directory")
+    report_parser.add_argument(
+        "--last-good",
+        action="store_true",
+        help="automatically compare with the previous passed run of the same task",
+    )
+    report_parser.add_argument(
+        "--format",
+        choices=("html", "md"),
+        default="html",
+        help="report format (default: html)",
+    )
+    report_parser.add_argument("-o", "--output", help="output path or directory")
     report_parser.add_argument("--project", default=".", help="project directory")
     report_parser.set_defaults(func=cmd_report)
 

@@ -27,7 +27,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 SCHEMA_VERSION = 1
-RETRACE_VERSION = "0.11.0"
+RETRACE_VERSION = "0.12.0"
 STATE_DIR = ".retrace"
 RUNS_DIR = "runs"
 RUN_FILE = "run.json"
@@ -68,6 +68,23 @@ def sha256_text(value: str) -> str:
     return hashlib.sha256(value.encode("utf-8", errors="replace")).hexdigest()
 
 
+def build_cli_command_prefix() -> list[str]:
+    """Return an argv prefix that can launch this Retrace CLI again.
+
+    Frozen executables (PyInstaller builds) cannot be relaunched with
+    ``-m retrace``; prefer the sibling console build when present so scheduled
+    tasks and MCP configs never point at the windowed desktop exe.
+    """
+    if getattr(sys, "frozen", False):
+        exe = Path(sys.executable).resolve()
+        if os.name == "nt":
+            sibling = exe.with_name("retrace-cli.exe")
+            if sibling.is_file():
+                return [str(sibling)]
+        return [str(exe)]
+    return [sys.executable, "-m", "retrace"]
+
+
 def write_json(path: Path, data: dict[str, Any]) -> None:
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -77,9 +94,21 @@ def write_json(path: Path, data: dict[str, Any]) -> None:
         tmp.write_text(
             json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
         )
+        _secure_mode(tmp, 0o600)
         tmp.replace(path)
+        _secure_mode(path, 0o600)
     except OSError as exc:
         raise RetraceError(f"cannot write {path}: {exc}") from exc
+
+
+def _secure_mode(path: Path, mode: int) -> None:
+    """Best-effort POSIX permission hardening for state files and directories."""
+    if os.name == "nt":
+        return
+    try:
+        os.chmod(path, mode)
+    except OSError:
+        pass
 
 
 def file_record(path: Path, project_root: Path) -> dict[str, Any]:
@@ -170,6 +199,11 @@ def validate_manifest(data: Any) -> None:
     record_logs = data.get("record_logs", True)
     if not isinstance(record_logs, bool):
         raise RetraceError("manifest.record_logs must be a boolean")
+
+    if "notify" in data:
+        from .notify import normalize_notify_targets
+
+        normalize_notify_targets(data.get("notify"), field="manifest.notify")
 
     steps = data.get("steps")
     if not isinstance(steps, list) or not steps:
@@ -587,11 +621,13 @@ def ensure_state_gitignore(project_root: Path | str) -> None:
         return
     try:
         state_dir.mkdir(parents=True, exist_ok=True)
+        _secure_mode(state_dir, 0o700)
         if not ignore.exists():
             ignore.write_text(
                 "# Retrace run logs can contain sensitive output; keep them local.\n*\n!.gitignore\n",
                 encoding="utf-8",
             )
+            _secure_mode(ignore, 0o600)
     except OSError:
         pass
 
@@ -607,6 +643,7 @@ def run_manifest(
     labels: dict[str, str] | None = None,
     redact_patterns: list[str] | None = None,
     record_logs: bool | None = None,
+    notify: list[str] | None = None,
 ) -> dict[str, Any]:
     """Run a manifest and return the persisted run document.
 
@@ -633,6 +670,18 @@ def run_manifest(
         raise RetraceError("record_logs must be a boolean")
     capture_logs = (
         manifest.get("record_logs", True) if record_logs is None else record_logs
+    )
+    from .notify import dispatch_notifications, normalize_notify_targets
+
+    notify_targets = list(
+        dict.fromkeys(
+            [
+                *normalize_notify_targets(
+                    manifest.get("notify"), field="manifest.notify"
+                ),
+                *normalize_notify_targets(notify, field="--notify"),
+            ]
+        )
     )
 
     from .redact import (
@@ -666,6 +715,7 @@ def run_manifest(
     ensure_state_gitignore(project_root)
     try:
         run_root_path.mkdir(parents=True, exist_ok=True)
+        _secure_mode(run_root_path, 0o700)
 
         run_id = new_run_id()
         while (run_root_path / run_id).exists():
@@ -673,11 +723,14 @@ def run_manifest(
         run_dir = run_root_path / run_id
         steps_dir = run_dir / "steps"
         steps_dir.mkdir(parents=True)
+        _secure_mode(run_dir, 0o700)
+        _secure_mode(steps_dir, 0o700)
 
         shutil.copyfile(manifest_path.resolve(), run_dir / "manifest.json")
         redact_manifest_file(
             run_dir / "manifest.json", rules, redact_patterns=patterns or None
         )
+        _secure_mode(run_dir / "manifest.json", 0o600)
         manifest_sha256 = sha256_file(run_dir / "manifest.json")
     except OSError as exc:
         raise RetraceError(f"cannot prepare run directory: {exc}") from exc
@@ -723,8 +776,11 @@ def run_manifest(
             stderr_path = step_dir / "stderr.log"
             try:
                 step_dir.mkdir(parents=True, exist_ok=True)
+                _secure_mode(step_dir, 0o700)
                 stdout_path.touch()
                 stderr_path.touch()
+                _secure_mode(stdout_path, 0o600)
+                _secure_mode(stderr_path, 0o600)
             except OSError as exc:
                 raise RetraceError(f"cannot prepare step {step_id!r}: {exc}") from exc
 
@@ -784,6 +840,8 @@ def run_manifest(
                 try:
                     redact_file(stdout_path, rules)
                     redact_file(stderr_path, rules)
+                    _secure_mode(stdout_path, 0o600)
+                    _secure_mode(stderr_path, 0o600)
                 except RetraceError as exc:
                     error = f"{error}; {exc}" if error else str(exc)
                     status = "failed"
@@ -855,6 +913,38 @@ def run_manifest(
         write_run_seal(run_dir)
     except RetraceError:
         pass
+    if notify_targets:
+        event: str | None = None
+        if run.get("status") == "failed":
+            event = "failed"
+        elif run.get("status") == "passed":
+            key = (str(run.get("project") or ""), str(run.get("manifest_path") or ""))
+            for previous in list_runs(project_root):
+                if previous.get("run_id") == run_id:
+                    continue
+                prev_key = (
+                    str(previous.get("project") or ""),
+                    str(previous.get("manifest_path") or ""),
+                )
+                if prev_key != key:
+                    continue
+                if str(previous.get("started_at") or "") > str(
+                    run.get("started_at") or ""
+                ):
+                    continue
+                if previous.get("status") == "failed":
+                    event = "recovered"
+                break
+        if event is not None:
+            summary_payload = run_summary(run)
+            failed_step_id = run.get("failed_step")
+            if isinstance(failed_step_id, str):
+                for step in run.get("steps", []):
+                    if isinstance(step, dict) and step.get("id") == failed_step_id:
+                        if step.get("error"):
+                            summary_payload["error"] = step["error"]
+                        break
+            dispatch_notifications(notify_targets, event, summary_payload)
     return run
 
 
@@ -1760,6 +1850,7 @@ def rerun_from(
     labels: dict[str, str] | None = None,
     redact_patterns: list[str] | None = None,
     record_logs: bool | None = None,
+    notify: list[str] | None = None,
 ) -> dict[str, Any]:
     """Re-execute a run's manifest from a recorded step, using its saved manifest."""
     root = Path(project_root).expanduser().resolve()
@@ -1811,6 +1902,7 @@ def rerun_from(
         labels={**parent_labels, **(labels or {})},
         redact_patterns=redact_patterns,
         record_logs=record_logs,
+        notify=notify,
     )
 
 
@@ -1822,6 +1914,7 @@ def branch_from(
     labels: dict[str, str] | None = None,
     redact_patterns: list[str] | None = None,
     record_logs: bool | None = None,
+    notify: list[str] | None = None,
 ) -> dict[str, Any]:
     """Start a fresh attempt using a recorded run's saved manifest and labels."""
     root = Path(project_root).expanduser().resolve()
@@ -1841,6 +1934,7 @@ def branch_from(
         labels={**parent_labels, **(labels or {})},
         redact_patterns=redact_patterns,
         record_logs=record_logs,
+        notify=notify,
     )
 
 
@@ -1881,12 +1975,46 @@ def init_project(directory: Path | str = ".") -> Path:
     return manifest_path
 
 
+def _tree_bytes(root: Path) -> int:
+    total = 0
+    if root.is_symlink():
+        return 0
+    try:
+        for path in root.rglob("*"):
+            if path.is_symlink():
+                continue
+            try:
+                if path.is_file():
+                    total += path.stat().st_size
+            except OSError:
+                continue
+    except OSError:
+        return total
+    return total
+
+
 def prune_runs(
-    project_root: Path | str, *, keep: int = 20, dry_run: bool = False
+    project_root: Path | str,
+    *,
+    keep: int = 20,
+    max_size_bytes: int | None = None,
+    dry_run: bool = False,
 ) -> dict[str, Any]:
-    """Delete all but the newest ``keep`` recorded runs for a project."""
+    """Delete old recorded runs by count and/or total state size.
+
+    The newest run is always preserved when ``max_size_bytes`` is used, even
+    if that single run exceeds the limit.
+    """
     if not isinstance(keep, int) or isinstance(keep, bool) or keep < 0:
         raise RetraceError("keep must be a non-negative integer")
+    if max_size_bytes is not None and (
+        not isinstance(max_size_bytes, int)
+        or isinstance(max_size_bytes, bool)
+        or max_size_bytes <= 0
+    ):
+        raise RetraceError("max_size_bytes must be a positive integer")
+    if max_size_bytes is not None and keep < 1:
+        raise RetraceError("keep must be at least 1 when max_size_bytes is used")
     root = Path(project_root).expanduser().resolve()
     if not root.is_dir():
         raise RetraceError(f"project directory not found: {root}")
@@ -1898,11 +2026,32 @@ def prune_runs(
             "removed": [],
             "cleaned_invalid": [],
             "cleaned_backups": [],
+            "max_size_bytes": max_size_bytes,
+            "bytes_before": 0,
+            "bytes_after": 0,
+            "freed_bytes": 0,
         }
     runs = list_runs(root)
-    kept = [str(run["run_id"]) for run in runs[:keep]]
+    kept_runs = [str(run["run_id"]) for run in runs[:keep]]
     to_remove = {str(run["run_id"]) for run in runs[keep:]}
     root_resolved = runs_root_path.resolve()
+    bytes_before = _tree_bytes(runs_root_path)
+
+    if max_size_bytes is not None and kept_runs:
+        sizes: dict[str, int] = {}
+        for run_id in kept_runs:
+            candidate = root_resolved / run_id
+            sizes[run_id] = (
+                _tree_bytes(candidate)
+                if candidate.is_dir() and not candidate.is_symlink()
+                else 0
+            )
+        kept_bytes = sum(sizes.values())
+        while len(kept_runs) > 1 and kept_bytes > max_size_bytes:
+            oldest = kept_runs.pop()
+            kept_bytes -= sizes.get(oldest, 0)
+            to_remove.add(oldest)
+    kept = set(kept_runs)
 
     removable: list[tuple[str, str]] = []
     try:
@@ -1936,13 +2085,16 @@ def prune_runs(
     removed: list[str] = []
     cleaned_invalid: list[str] = []
     cleaned_backups: list[str] = []
+    freed_bytes = 0
     for category, name in removable:
         target = root_resolved / name
+        target_bytes = _tree_bytes(target)
         try:
             if not dry_run:
                 shutil.rmtree(target)
         except OSError as exc:
             raise RetraceError(f"cannot remove run {name}: {exc}") from exc
+        freed_bytes += target_bytes
         removed.append(name)
         if category == "invalid":
             cleaned_invalid.append(name)
@@ -1950,10 +2102,14 @@ def prune_runs(
             cleaned_backups.append(name)
     return {
         "dry_run": dry_run,
-        "kept": kept,
+        "kept": kept_runs,
         "removed": removed,
         "cleaned_invalid": cleaned_invalid,
         "cleaned_backups": cleaned_backups,
+        "max_size_bytes": max_size_bytes,
+        "bytes_before": bytes_before,
+        "bytes_after": max(0, bytes_before - freed_bytes),
+        "freed_bytes": freed_bytes,
     }
 
 
@@ -1965,6 +2121,7 @@ __all__ = [
     "RETRACE_VERSION",
     "RetraceError",
     "branch_from",
+    "build_cli_command_prefix",
     "diff_runs",
     "ensure_state_gitignore",
     "environment_summary",

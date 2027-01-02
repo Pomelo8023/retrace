@@ -124,7 +124,12 @@ body::after{
 .onboard-title{font-size:14px; font-weight:700; margin:0 0 6px; color:#e8f7ff}
 .onboard-steps{display:flex; gap:6px 18px; flex-wrap:wrap; margin:0; padding:0; list-style:none; color:#b9d2e1; font-size:12.5px; line-height:1.7}
 .onboard-steps b{color:#67e8f9}
-.recent-card{grid-column:1/-1}
+.recent-card,.schedule-card{grid-column:1/-1}
+.schedule-output{margin:12px 0 0; padding:13px 14px; border-radius:12px; border:1px solid rgba(255,255,255,.1); background:rgba(3,10,18,.55); color:#bfe7ee; font-family:"SFMono-Regular",Consolas,"Liberation Mono",Menlo,monospace; font-size:11.5px; line-height:1.7; white-space:pre-wrap; word-break:break-all; max-height:260px; overflow:auto}
+.schedule-output[hidden]{display:none}
+.schedule-grid{display:grid; grid-template-columns:minmax(180px,240px) minmax(0,1fr); gap:12px; align-items:end}
+.schedule-grid .row{margin-top:2px}
+@media (max-width:600px){.schedule-grid{grid-template-columns:1fr}}
 .recent-head{display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; margin-bottom:12px}
 .recent-head h2{margin:0}
 .recent-head .recent-summary{margin:0}
@@ -342,8 +347,27 @@ footer a:hover{text-decoration:underline}
       </ol>
       <p class="note">提示：只读页面，带令牌的链接等同于临时密码；同一 Wi-Fi 下拿到最新链接的可信设备都能查看运行日志。请只在可信网络开启，用完可点“关闭”。</p>
     </article>
+    <article class="card schedule-card" id="scheduleCard">
+      <div class="card-top"><span class="num">05</span><span class="tag blue">定时守护</span></div>
+      <h2>定时运行与失败提醒</h2>
+      <p>为当前项目生成可直接粘贴的 Linux cron 和 Windows 计划任务命令：每天自动运行 <code>retrace.json</code>，2 小时后自动检查是否成功。填写通知地址（webhook / Slack / Discord / ntfy）后，失败、恢复和超时都会提醒你。</p>
+      <div class="schedule-grid">
+        <label>每天运行时间
+          <input id="scheduleAt" type="time" value="03:00" aria-label="每天运行时间">
+        </label>
+        <label>通知地址（可选）
+          <input id="scheduleNotify" placeholder="例如 https://ntfy.sh/你的主题" autocomplete="off" spellcheck="false" maxlength="2048" aria-label="通知地址">
+        </label>
+      </div>
+      <div class="row" style="margin-top:12px">
+        <button class="btn primary small" id="scheduleTask" type="button">生成计划任务命令</button>
+        <button class="btn ghost small" id="copySchedule" type="button" disabled>复制命令</button>
+      </div>
+      <div class="form-msg" id="scheduleMsg" role="status" aria-live="polite"></div>
+      <pre class="schedule-output" id="scheduleOutput" hidden></pre>
+    </article>
     <article class="card recent-card" id="recentCard">
-      <div class="card-top"><span class="num">05</span><span class="tag green">点一下直接打开</span></div>
+      <div class="card-top"><span class="num">06</span><span class="tag green">点一下直接打开</span></div>
       <h2>最近的运行</h2>
       <p>这里列出这个项目最近的运行。点任意一条，会直接打开对应的运行记录详情，不需要再手动找 ID。</p>
       <div class="recent-head">
@@ -512,6 +536,14 @@ function lanOptionLabel(item) {
 
 function applyState(data) {
   if (appState.verifyReport) hideVerifyPanel();
+  const previousProject = appState.data && appState.data.project;
+  if (previousProject && data.project && previousProject !== data.project) {
+    const output = $("scheduleOutput");
+    if (output) { output.textContent = ""; output.hidden = true; }
+    const copySchedule = $("copySchedule");
+    if (copySchedule) copySchedule.disabled = true;
+    setMsg("scheduleMsg", "");
+  }
   appState.data = data;
   $("projectName").textContent = data.project_name || "当前项目";
   $("projectPath").textContent = data.project || "";
@@ -1093,6 +1125,47 @@ $("quitApp").addEventListener("click", async () => {
     await api("/api/shutdown", {});
   } catch (error) { /* 服务端可能先一步关闭连接 */ }
   document.querySelector(".wrap").innerHTML = '<div class="card" style="max-width:600px;margin:90px auto;text-align:left"><div class="tag green" style="display:inline-block;margin-bottom:14px">已安全退出</div><h2 style="margin:0 0 12px;font-size:26px">Retrace 桌面版已退出</h2><p style="margin:0 0 10px;color:#a9c2d1;line-height:1.8;font-size:14px">手机访问和本地查看器都已停止，现在可以关闭这个页面了。下次双击 <code>Retrace.exe</code> 就能重新打开。</p></div>';
+});
+
+$("scheduleTask").addEventListener("click", async () => {
+  const button = $("scheduleTask");
+  button.disabled = true;
+  setMsg("scheduleMsg", "正在生成计划任务命令…");
+  try {
+    const data = await api("/api/schedule", {
+      at: $("scheduleAt").value || "03:00",
+      notify: $("scheduleNotify").value || "",
+    }, "POST");
+    const output = $("scheduleOutput");
+    output.textContent = data.text || "";
+    output.hidden = !output.textContent;
+    $("copySchedule").disabled = !output.textContent;
+    setMsg("scheduleMsg", "已生成：Linux 复制到 crontab，Windows 用管理员终端执行。", "ok");
+  } catch (error) {
+    setMsg("scheduleMsg", "生成失败：" + error.message, "error");
+  } finally {
+    button.disabled = false;
+  }
+});
+
+$("copySchedule").addEventListener("click", async () => {
+  const output = $("scheduleOutput");
+  if (!output || !output.textContent) return;
+  let copied = false;
+  try {
+    await navigator.clipboard.writeText(output.textContent);
+    copied = true;
+  } catch (error) {
+    const area = document.createElement("textarea");
+    area.value = output.textContent;
+    document.body.appendChild(area);
+    area.select();
+    try { copied = document.execCommand("copy"); } catch (err) { copied = false; }
+    area.remove();
+  }
+  const button = $("copySchedule");
+  button.textContent = copied ? "已复制 ✓" : "复制失败，请手动选择";
+  setTimeout(() => { button.textContent = "复制命令"; }, 1800);
 });
 
 $("dismissOnboard").addEventListener("click", async () => {

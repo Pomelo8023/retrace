@@ -1218,7 +1218,7 @@
       <div class="run-list" id="runList" aria-live="polite"></div>
       <div class="sidebar-foot">
         <span class="local-badge">本地只读</span>
-        <span id="versionText">v0.11.0 · 仅本机</span>
+        <span id="versionText">v0.12.0 · 仅本机</span>
       </div>
     </aside>
 
@@ -1248,7 +1248,7 @@
       runs: [],
       health: null,
       projectName: '当前项目',
-      retraceVersion: '0.11.0',
+      retraceVersion: '0.12.0',
       selectedRunId: null,
       run: null,
       selectedStep: 0,
@@ -1592,6 +1592,7 @@
                 ? `<button class="btn btn-ghost" data-action="open-diff" type="button">${icon('layers')} 查看对比</button><span class="btn btn-ghost" title="离线对比报告">${icon('download')} 离线对比</span>`
                 : `<span class="btn btn-ghost" title="离线报告不可导出 ZIP">${icon('download')} 离线报告</span>`)
               : `<button class="btn btn-ghost" data-action="open-diff" type="button" ${state.runs.length < 2 ? 'disabled title="至少需要两次运行"' : ''}>${icon('layers')} 对比</button>
+                 ${run.status === 'failed' ? `<button class="btn btn-ghost" data-action="open-last-good" type="button" title="自动找同一任务上一次成功运行">${icon('refresh')} 对比上次成功</button>` : ''}
                  <a class="btn btn-ghost" href="/api/runs/${encodeURIComponent(run.run_id)}/export" download>${icon('download')} 导出 ZIP</a>`}
           </div>
         </div>
@@ -2169,6 +2170,31 @@
       </div>`;
     }
 
+    async function openLastGood() {
+      const current = state.run;
+      if (!current || STATIC_DATA) return;
+      try {
+        const data = await fetchJSON(`/api/runs/${encodeURIComponent(current.run_id)}/last-good`);
+        if (!data.baseline || !data.diff) {
+          toast('没有找到这个任务更早的成功运行');
+          return;
+        }
+        state.diff = {
+          left: data.baseline.run_id,
+          right: current.run_id,
+          data: data.diff,
+          loading: false,
+          error: null,
+          requestId: state.diff.requestId + 1,
+        };
+        const dialog = $('#diffDialog');
+        if (dialog && !dialog.open) dialog.showModal();
+        renderDiffDialog();
+      } catch (error) {
+        toast(error.message);
+      }
+    }
+
     function openDiffDialog() {
       if (STATIC_DATA) {
         if (!STATIC_DIFF || !STATIC_DIFF_PAIR) {
@@ -2261,6 +2287,10 @@
         const action = actionButton.dataset.action;
         if (action === 'open-diff') {
           openDiffDialog();
+          return;
+        }
+        if (action === 'open-last-good') {
+          openLastGood();
           return;
         }
         if (action === 'close-diff') {
