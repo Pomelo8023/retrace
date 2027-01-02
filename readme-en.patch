@@ -1,0 +1,48 @@
+--- a/README.en.md
++++ b/README.en.md
+@@ -2,33 +2,31 @@
+ 
+ <img src="docs/images/banner-en.svg" width="100%" alt="Retrace — local-first run recorder and trace viewer for shell scripts and cron jobs">
+ 
++<h2>Stop digging through terminal scrollback</h2>
++
++**Retrace records what happened each time a script or scheduled task ran: whether it passed, which step failed, what it printed, and which files changed. When something breaks, find the failed step and rerun from there.**
++
++**On Windows, download `Retrace.exe` and double-click — the desktop UI is Chinese-first, with no Python or command line needed. Runs stay on your machine, common secrets are redacted by default, and offline reports are one click away.**
++
+ <p>
+-  <a href="https://github.com/Pomelo8023/retrace/releases/latest">
+-    <img src="https://img.shields.io/github/v/release/Pomelo8023/retrace?style=flat-square&color=22c55e&label=Latest%20Release" alt="Latest Release">
+-  </a>
+-  <a href="https://github.com/Pomelo8023/retrace/releases">
+-    <img src="https://img.shields.io/github/downloads/Pomelo8023/retrace/total?style=flat-square&color=3b82f6&label=Total%20Downloads" alt="Total Downloads">
++  <a href="https://github.com/Pomelo8023/retrace/releases/latest/download/Retrace.exe">
++    <img src="https://img.shields.io/badge/Windows%20portable-Download%20Retrace.exe-22c55e?style=for-the-badge&logo=windows&logoColor=white" alt="Download Retrace.exe for Windows">
+   </a>
+-  <a href="https://github.com/Pomelo8023/retrace/stargazers">
+-    <img src="https://img.shields.io/github/stars/Pomelo8023/retrace?style=flat-square&color=f59e0b&label=GitHub%20Stars" alt="GitHub Stars">
++  <a href="#windows-desktop-quick-start">
++    <img src="https://img.shields.io/badge/Quick%20start-4%20steps-3b82f6?style=for-the-badge" alt="Windows quick start">
+   </a>
+-  <img src="https://img.shields.io/badge/License-MIT-green?style=flat-square" alt="MIT License">
+ </p>
+ 
+ <p>
+   <a href="https://github.com/Pomelo8023/retrace/actions/workflows/ci.yml">
+     <img src="https://github.com/Pomelo8023/retrace/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI">
+   </a>
+-  <img src="https://img.shields.io/badge/Windows%20exe-double--click-22d3ee?style=flat-square" alt="Windows exe">
++  <img src="https://img.shields.io/badge/License-MIT-green?style=flat-square" alt="MIT License">
+   <img src="https://img.shields.io/badge/Platform-Windows%20%7C%20Linux%20%7C%20macOS-2d3748?style=flat-square" alt="Supported Platforms">
+   <img src="https://img.shields.io/badge/runtime%20dependencies-0-22c55e?style=flat-square" alt="Zero Runtime Dependencies">
+ </p>
+ 
+-<h2>Your run logbook for scripts and scheduled tasks</h2>
+-
+-**Retrace records what happened each time a script or scheduled task ran on your computer: whether it succeeded, which step failed, what it printed, and which files changed. When something breaks, find the failed step and rerun from there.**
+-
+-**On Windows, download `Retrace.exe`, double-click, and use the Chinese desktop console — no Python or command line needed.**
++**Built for:** people already running scripts, cron jobs, scheduled tasks or nightly backups who want to know “why did this run fail” and “what changed since the last run” without wiring up a platform.
+ 
+ <p>
+   <strong><a href="#windows-desktop-quick-start">Windows quick start</a></strong>

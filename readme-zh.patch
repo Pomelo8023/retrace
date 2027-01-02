@@ -1,0 +1,49 @@
+--- a/README.md
++++ b/README.md
+@@ -2,33 +2,31 @@
+ 
+ <img src="docs/images/banner.svg" width="100%" alt="Retrace — 本地优先的 shell 脚本与 cron 任务运行记录器">
+ 
++<h2>跑完脚本，不用再翻终端记录</h2>
++
++**Retrace 会记下脚本或定时任务每次运行的结果：成没成功、卡在哪一步、输出了什么、改了哪些文件。出问题时能定位，改完能从失败步骤重跑。**
++
++**Windows 用户下载 `Retrace.exe` 双击就能用：中文界面，不用装 Python，也不用敲命令。数据只存在本机，默认脱敏常见密钥，还能一键导出离线报告。**
++
+ <p>
+-  <a href="https://github.com/Pomelo8023/retrace/releases/latest">
+-    <img src="https://img.shields.io/github/v/release/Pomelo8023/retrace?style=flat-square&color=22c55e&label=Latest%20Release" alt="Latest Release">
+-  </a>
+-  <a href="https://github.com/Pomelo8023/retrace/releases">
+-    <img src="https://img.shields.io/github/downloads/Pomelo8023/retrace/total?style=flat-square&color=3b82f6&label=Downloads" alt="Total Downloads">
++  <a href="https://github.com/Pomelo8023/retrace/releases/latest/download/Retrace.exe">
++    <img src="https://img.shields.io/badge/Windows%20%E5%85%8D%E5%AE%89%E8%A3%85%E7%89%88-%E4%B8%8B%E8%BD%BD%20Retrace.exe-22c55e?style=for-the-badge&logo=windows&logoColor=white" alt="下载 Windows 版 Retrace.exe">
+   </a>
+-  <a href="https://github.com/Pomelo8023/retrace/stargazers">
+-    <img src="https://img.shields.io/github/stars/Pomelo8023/retrace?style=flat-square&color=f59e0b&label=GitHub%20Stars" alt="GitHub Stars">
++  <a href="#start">
++    <img src="https://img.shields.io/badge/%E6%96%B0%E6%89%8B-4%20%E6%AD%A5%E4%B8%8A%E6%89%8B-3b82f6?style=for-the-badge" alt="新手四步上手">
+   </a>
+-  <img src="https://img.shields.io/badge/License-MIT-green?style=flat-square" alt="MIT License">
+ </p>
+ 
+ <p>
+   <a href="https://github.com/Pomelo8023/retrace/actions/workflows/ci.yml">
+     <img src="https://github.com/Pomelo8023/retrace/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI">
+   </a>
+-  <img src="https://img.shields.io/badge/Windows%20exe-双击即用-22d3ee?style=flat-square" alt="Windows exe">
++  <img src="https://img.shields.io/badge/License-MIT-green?style=flat-square" alt="MIT License">
+   <img src="https://img.shields.io/badge/Platform-Windows%20%7C%20Linux%20%7C%20macOS-2d3748?style=flat-square" alt="Supported Platforms">
+-  <img src="https://img.shields.io/badge/界面-中文-34d399?style=flat-square" alt="中文界面">
++  <img src="https://img.shields.io/badge/%E7%95%8C%E9%9D%A2-%E4%B8%AD%E6%96%87-34d399?style=flat-square" alt="中文界面">
+ </p>
+ 
+-<h2>脚本和定时任务的“运行记录本”</h2>
+-
+-**Retrace 会记下电脑上每次脚本或定时任务的运行结果：成没成功、失败在哪一步、输出了什么、改了哪些文件。出问题能定位，改完能从失败步骤重跑。**
+-
+-**Windows 用户下载 `Retrace.exe` 双击就能用中文界面，不用装 Python，也不用敲命令。**
++**适合：** 已经在用脚本、cron、计划任务或定时备份，希望快速知道“这次为什么失败、和上次有什么不同”的人。
+ 
+ <p>
+   <strong><a href="#start">新手四步上手</a></strong>
