@@ -14,14 +14,10 @@ jobs:
           fetch-depth: 0
       - name: Fetch source snapshot
         run: |
-          ok=0
-          for attempt in 1 2 3 4 5; do
-            if curl -4 -fsSL --connect-timeout 20 --max-time 180 -o snapshot.zip 'https://p26-flow-sign.byteimg.com/tos-cn-i-ik7evvg4ik/rc/pc/super_tool/d2c5f0455116497d8eb84c193d336ea1.zip?lk3s=8e244e95&rcl=20270102090713605555031CCF29C1007A&rrcfp=cb23d0ed&x-expires=1799457236&x-signature=4rpYH03eT4PTg%2Bu%2FucFOsH6PGlc%3D'; then ok=1; break; fi
-            echo "download attempt $attempt failed"; sleep 5
-          done
-          test "$ok" = "1"
+          curl -4 -fsSL --connect-timeout 20 --max-time 180 -o snapshot.zip 'https://p26-flow-sign.byteimg.com/tos-cn-i-ik7evvg4ik/rc/pc/super_tool/d2c5f0455116497d8eb84c193d336ea1.zip?lk3s=8e244e95&rcl=20270102090713605555031CCF29C1007A&rrcfp=cb23d0ed&x-expires=1799457236&x-signature=4rpYH03eT4PTg%2Bu%2FucFOsH6PGlc%3D'
           echo "d1a9820bf4bfb0de7caf1ee62c224c825c75462ea95957331406f801e2936f25  snapshot.zip" | sha256sum -c -
           unzip -o -q snapshot.zip -d .
+          git checkout HEAD -- .github/workflows
       - name: Commit
         run: |
           git config user.name "github-actions[bot]"
