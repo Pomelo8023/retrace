@@ -6,7 +6,7 @@ import json
 import os
 import re
 from pathlib import Path
-from typing import Any
+from typing import Any, Optional
 
 try:  # Python 3.11+
     from re import _parser as _re_parser
@@ -139,7 +139,7 @@ if _re_parser is not None:
 
 
 # Signature: (possible first characters, may match empty). None means "any".
-_Signature = tuple[set[int] | None, bool]
+_Signature = tuple[Optional[set[int]], bool]
 
 
 def _start_signature(subpattern: Any, depth: int = 0) -> _Signature:

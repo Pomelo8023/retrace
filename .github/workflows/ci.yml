@@ -90,5 +90,5 @@ jobs:
         uses: ./
         with:
           project: action-demo
-          version: v0.11.0
+          version: ${{ github.sha }}
           artifact-name: retrace-action-smoke
