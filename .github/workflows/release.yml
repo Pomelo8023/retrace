@@ -22,8 +22,11 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Install PyInstaller
-        run: python -m pip install --upgrade pyinstaller
+      - name: Install
+        run: python -m pip install -e . pyinstaller
+
+      - name: Windows-compatible core tests
+        run: python -m unittest tests.test_desktop tests.test_v010_features tests.test_regressions -v
 
       - name: Build Retrace.exe
         run: python -m PyInstaller --noconfirm --clean --onefile --windowed --name Retrace --icon docs/images/logo.ico --add-data "retrace/web;retrace/web" --add-data "retrace/demo;retrace/demo" retrace_desktop.py
@@ -34,6 +37,7 @@ jobs:
       - name: Smoke test executables
         shell: pwsh
         run: |
+          $repo = (Get-Location).Path
           $workspace = Join-Path $env:RUNNER_TEMP "retrace-release-smoke"
           $process = Start-Process -FilePath "dist\Retrace.exe" -ArgumentList "--self-test", "--workspace", $workspace -Wait -PassThru
           if ($process.ExitCode -ne 0) { throw "Retrace.exe self-test exited with $($process.ExitCode)" }
@@ -43,6 +47,16 @@ jobs:
           $mcpInput = '{"jsonrpc":"2.0","id":1,"method":"ping"}'
           $mcpOutput = $mcpInput | & "dist\retrace-cli.exe" mcp --project .
           if ($LASTEXITCODE -ne 0 -or ($mcpOutput | Out-String) -notmatch '"result"') { throw "retrace-cli.exe MCP ping failed: $mcpOutput" }
+          $project = Join-Path $env:RUNNER_TEMP "retrace-cli-smoke"
+          New-Item -ItemType Directory -Force -Path $project | Out-Null
+          '{"name":"cli-smoke","steps":[{"id":"say","run":"echo hello"}]}' | Set-Content -Path (Join-Path $project "retrace.json") -Encoding utf8
+          Push-Location $project
+          try {
+            & "$repo\dist\retrace-cli.exe" run "retrace.json"
+            if ($LASTEXITCODE -ne 0) { throw "retrace-cli.exe run failed" }
+            & "$repo\dist\retrace-cli.exe" verify --json | Out-Null
+            if ($LASTEXITCODE -ne 0) { throw "retrace-cli.exe verify failed" }
+          } finally { Pop-Location }
 
       - uses: actions/upload-artifact@v4
         with:
